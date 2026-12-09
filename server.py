@@ -20,14 +20,26 @@ import tempfile
 import threading
 import time
 import traceback
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+# Ensure Windows finds bundled MSVC C++ runtime and ctranslate2 DLLs
+if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+    py_dir = Path(sys.executable).parent
+    app_dir = Path(__file__).resolve().parent
+    for p in [py_dir, py_dir / "Lib" / "site-packages" / "ctranslate2", app_dir, app_dir.parent]:
+        if p.is_dir():
+            try:
+                os.add_dll_directory(str(p))
+            except OSError:
+                pass
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlencode, unquote, urlparse, parse_qs
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from uuid import uuid4
 from library_archive import (SONG_FIELDS as ARCHIVE_SONG_FIELDS, MAX_PACKAGE, cleanup as cleanup_archives,
                              export_library, inspect_package, import_package, package_path)
+import vr_tls
 from youtube_support import (youtube_access, youtube_request_options, is_youtube_block,
                              youtube_catalog_fields, preserve_youtube_catalog_metadata)
 
@@ -45,6 +57,8 @@ youtube_jobs = {}
 youtube_jobs_lock = threading.Lock()
 video_download_jobs = {}
 video_download_jobs_lock = threading.Lock()
+align_jobs = {}
+align_jobs_lock = threading.Lock()
 REMOTE_TOKEN = secrets.token_urlsafe(24)
 remote_requests = {}
 remote_requests_lock = threading.Lock()
@@ -53,14 +67,98 @@ remote_commands_lock = threading.Lock()
 remote_state = {"songId": None, "title": "", "artist": "", "playing": False, "time": 0, "duration": 0}
 remote_state_lock = threading.Lock()
 from phone_microphone import PhoneMicrophone
+try:
+    import whisper_aligner
+    from whisper_aligner import align_song_lyrics, is_whisper_available, get_whisper_availability_error
+    # The Whisper model is downloaded on demand into the user's data folder, not shipped.
+    whisper_aligner.DOWNLOAD_DIR = DATA_ROOT / "models"
+except ImportError:
+    whisper_aligner = None
+    align_song_lyrics = None
+    def is_whisper_available():
+        return False
+    def get_whisper_availability_error():
+        return "Módulo whisper_aligner não encontrado"
 remote_microphone = PhoneMicrophone()
 remote_transfers = {}
 remote_transfers_lock = threading.Lock()
 REMOTE_MEDIA_FIELDS = ("source", "inst", "lead", "back", "cover", "background", "backgroundVideo")
 REMOTE_SONG_FIELDS = ARCHIVE_SONG_FIELDS
 
+# Meta Quest stage (vr/). WebXR needs HTTPS, so the host adds a TLS listener with
+# a self-signed certificate. Typing the long remote token inside a headset is
+# impractical, so the headset pairs with a short PIN shown on the PC instead.
+# Links the About screen may open in the system browser.
+ABOUT_LINKS = frozenset({
+    "https://github.com/kaua0f0m",
+    "https://www.youtube.com/@funkyblackcat",
+    "https://github.com/willzmkv",
+    "https://github.com/google/fonts/tree/main/ofl/nunito",
+    "https://github.com/google/fonts/tree/main/ofl/manrope",
+    "https://github.com/google/fonts/tree/main/ofl/dmsans",
+    "https://github.com/google/fonts/tree/main/ofl/outfit",
+    "https://github.com/google/fonts/tree/main/ofl/rubik",
+    "https://openfontlicense.org",
+    "https://github.com/cutterbl/SoundTouchJS",
+    "https://www.mozilla.org/MPL/2.0/",
+    "https://coverartarchive.org",
+    "https://musicbrainz.org",
+    "https://archive.org",
+    "https://www.apple.com/itunes/",
+    "https://www.youtube.com",
+    "https://github.com/yt-dlp/yt-dlp",
+    "https://github.com/ffmpegkit-maintained/yt-dlp-android",
+    "https://bellard.org/quickjs/",
+    "https://ffmpeg.org",
+    "https://github.com/mrdoob/three.js",
+    "https://lrclib.net",
+    "https://lrc.red",
+    "https://mvsep.com",
+})
+VR_ROOT = ROOT / "vr"
+VR_SHARED_FILES = {
+    "/vr/lib/lyrics-model.js": ROOT / "lyrics-model.js",
+    "/vr/lib/pitch-core.js": ROOT / "audio" / "pitch-core.js",
+    "/vr/lib/vocal-fx.js": ROOT / "vocal-fx.js",
+    "/vr/fonts/Manrope-Variable.ttf": ROOT / "fonts" / "Manrope-Variable.ttf",
+    "/vr/fonts/DMSans-Variable.ttf": ROOT / "fonts" / "DMSans-Variable.ttf",
+}
+VR_STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                   ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                   ".jpg": "image/jpeg", ".ttf": "font/ttf", ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
+VR_PORT = 8443
+VR_HTTPS_ACTIVE = False
+VR_HTTPS_ERROR = ""
+VR_PIN_ATTEMPTS = 8
+vr_pairing_lock = threading.Lock()
+vr_pairing = {"pin": f"{secrets.randbelow(1_000_000):06d}", "failures": 0, "locked_until": 0.0}
+
+
+def rotate_vr_pin():
+    with vr_pairing_lock:
+        vr_pairing["pin"] = f"{secrets.randbelow(1_000_000):06d}"
+        vr_pairing["failures"] = 0
+        return vr_pairing["pin"]
+
+
+def vr_url(address=None):
+    address = address or get_lan_ipv4()
+    if not address or not VR_HTTPS_ACTIVE:
+        return ""
+    return f"https://{address}:{VR_PORT}/vr/"
+
 REMOTE_INCOMING = DATA_ROOT / ".remote-incoming"
 REMOTE_INCOMING.mkdir(exist_ok=True)
+
+webrtc_session = {
+    "active": False,
+    "offer": None,
+    "answer": None,
+    "phone_candidates": [],
+    "host_candidates": [],
+    "updated": 0.0
+}
+webrtc_lock = threading.Lock()
 
 
 def get_lan_ipv4():
@@ -741,6 +839,60 @@ def read_library():
         return []
 
 
+def auto_sync_align_worker(job_id: str, song_id: str, plain_lyrics: str, audio_filename: Optional[str] = None, allow_download: bool = False):
+    def progress_callback(pct, msg):
+        with align_jobs_lock:
+            if job_id in align_jobs:
+                align_jobs[job_id]["progress"] = pct
+                align_jobs[job_id]["message"] = msg
+
+    try:
+        if not align_song_lyrics:
+            raise RuntimeError("O módulo Whisper AI local não pôde ser carregado.")
+        if not is_whisper_available():
+            err = get_whisper_availability_error() if "get_whisper_availability_error" in globals() else "bibliotecas ausentes"
+            raise RuntimeError(f"Whisper AI indisponível: {err}")
+
+        audio_path = None
+
+        # 1. Direct audio filename from request (works for drafts, direct uploads, etc.)
+        if audio_filename and SAFE_NAME.fullmatch(audio_filename):
+            candidate_path = MEDIA / audio_filename
+            if candidate_path.is_file():
+                audio_path = candidate_path
+
+        # 2. Lookup in library by songId
+        if not audio_path and song_id:
+            library = read_library()
+            song = next((s for s in library if s.get("id") == song_id), None)
+            if song:
+                for field in ["lead", "source", "inst", "back", "audio"]:
+                    val = song.get(field)
+                    if val and SAFE_NAME.fullmatch(val):
+                        cand = MEDIA / val
+                        if cand.is_file():
+                            audio_path = cand
+                            break
+
+        if not audio_path:
+            raise FileNotFoundError("Não foi possível localizar o arquivo de áudio vocal da música na pasta music.")
+
+        result = align_song_lyrics(audio_path, plain_lyrics, progress_callback, allow_download=allow_download)
+        with align_jobs_lock:
+            if job_id in align_jobs:
+                align_jobs[job_id]["stage"] = "done"
+                align_jobs[job_id]["progress"] = 100
+                align_jobs[job_id]["message"] = "Sincronização concluída!"
+                align_jobs[job_id]["result"] = result
+    except Exception as error:
+        traceback.print_exc()
+        with align_jobs_lock:
+            if job_id in align_jobs:
+                align_jobs[job_id]["stage"] = "error"
+                align_jobs[job_id]["error"] = str(error)
+                align_jobs[job_id]["message"] = f"Erro no alinhamento: {error}"
+
+
 def youtube_import_status():
     try:
         import yt_dlp
@@ -806,15 +958,23 @@ class Handler(SimpleHTTPRequestHandler):
         if self._is_loopback():
             return True
         # The LAN listener exposes only the paired remote page and its API.
-        return path in {"/remote", "/remote/"} or path.startswith("/api/remote/")
+        return (path in {"/remote", "/remote/", "/vr"} or path.startswith("/api/remote/")
+                or path.startswith("/vr/"))
 
-    def _require_remote_token(self):
+    def _require_remote_token(self, allow_query=False):
         supplied = self.headers.get("Authorization", "")
         supplied = supplied.removeprefix("Bearer ") if supplied.startswith("Bearer ") else ""
+        if not supplied and allow_query:
+            # <video>/<audio> elements cannot send headers; the VR stage streams
+            # background videos with the token in the query string instead.
+            supplied = parse_qs(urlparse(self.path).query).get("token", [""])[0]
         if not supplied or not hmac.compare_digest(supplied, REMOTE_TOKEN):
             self.send_json({"error": "Sessão remota inválida. Leia o QR do host novamente."}, 401)
             return False
         return True
+
+    def _loopback_or_token(self):
+        return self._is_loopback() or self._require_remote_token()
 
     def _read_remote_json(self, max_bytes=16 * 1024):
         length = int(self.headers.get("Content-Length", "0"))
@@ -824,6 +984,33 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(data, dict):
             raise ValueError("Formato de pedido inválido.")
         return data
+
+    def _send_vr_static(self, path):
+        """Serve the headset page and the few shared modules it needs."""
+        if path == "/vr":
+            self.send_response(301)
+            self.send_header("Location", "/vr/")
+            self.end_headers()
+            return
+        file_path = VR_SHARED_FILES.get(path)
+        if file_path is None:
+            relative = path.removeprefix("/vr/") or "index.html"
+            if not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_.-]+)*\.[a-z0-9]{1,5}", relative, re.I) or ".." in relative:
+                return self.send_error(404)
+            file_path = (VR_ROOT / relative).resolve()
+            if VR_ROOT.resolve() not in file_path.parents:
+                return self.send_error(404)
+        content_type = VR_STATIC_TYPES.get(file_path.suffix.lower())
+        if not content_type or not file_path.is_file():
+            return self.send_error(404)
+        payload = file_path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        if file_path.suffix.lower() in {".ttf", ".png", ".jpg"}:
+            self.send_header("Cache-Control", "max-age=86400")
+        self.end_headers()
+        self.wfile.write(payload)
 
     def send_json(self, data, status=200):
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -861,6 +1048,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             except (ValueError, FileNotFoundError):
                 return self.send_json({"error":"A exportação expirou. Prepare o arquivo novamente."}, 404)
+        if path == "/vr" or path.startswith("/vr/"):
+            return self._send_vr_static(path)
         if path in {"/remote", "/remote/"}:
             remote_page = (ROOT / "remote.html").read_bytes()
             self.send_response(200)
@@ -873,7 +1062,43 @@ class Handler(SimpleHTTPRequestHandler):
             if not self._is_loopback():
                 return self.send_error(403)
             address = get_lan_ipv4()
-            return self.send_json({"address": address, "token": REMOTE_TOKEN, "url": f"http://{address}:{self.server.server_port}/remote#{REMOTE_TOKEN}" if address else ""})
+            with vr_pairing_lock:
+                pin = vr_pairing["pin"]
+            return self.send_json({
+                "address": address,
+                "token": REMOTE_TOKEN,
+                "url": f"http://{address}:{self.server.server_port}/remote#{REMOTE_TOKEN}" if address else "",
+                # Phone microphone over WebRTC needs a secure page: the same HTTPS
+                # listener as the VR stage (certificate generated on this PC).
+                "httpsUrl": f"https://{address}:{VR_PORT}/remote#{REMOTE_TOKEN}" if address and VR_HTTPS_ACTIVE else "",
+                "vrUrl": vr_url(address), "vrPin": pin if VR_HTTPS_ACTIVE else "", "pairPin": pin, "vrError": VR_HTTPS_ERROR,
+            })
+        if path == "/api/remote/webrtc/session":
+            if not self._loopback_or_token():
+                return
+            with webrtc_lock:
+                return self.send_json({
+                    "active": webrtc_session["active"],
+                    "hasOffer": webrtc_session["offer"] is not None,
+                    "hasAnswer": webrtc_session["answer"] is not None,
+                    "updated": webrtc_session["updated"]
+                })
+        if path == "/api/remote/webrtc/offer":
+            if not self._is_loopback():
+                return self.send_error(403)
+            with webrtc_lock:
+                return self.send_json({
+                    "offer": webrtc_session["offer"],
+                    "candidates": list(webrtc_session["phone_candidates"])
+                })
+        if path == "/api/remote/webrtc/answer":
+            if not self._require_remote_token():
+                return
+            with webrtc_lock:
+                return self.send_json({
+                    "answer": webrtc_session["answer"],
+                    "candidates": list(webrtc_session["host_candidates"])
+                })
         if path == "/api/remote/library":
             if not self._require_remote_token():
                 return
@@ -901,7 +1126,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(result if result else {"error": "Transferência não encontrada."}, 200 if result else 404)
         remote_media_match = re.fullmatch(r"/api/remote/media/([a-f0-9-]{36}\.[a-z0-9]{1,8})", path, re.I)
         if remote_media_match:
-            if not self._require_remote_token():
+            if not self._require_remote_token(allow_query=True):
                 return
             name = remote_media_match.group(1)
             file_path = MEDIA / name
@@ -942,6 +1167,12 @@ class Handler(SimpleHTTPRequestHandler):
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
             return
+        if path == "/api/remote/vr-info":
+            # Lets the remote page (opened by the QR, e.g. on a Quest through passthrough)
+            # offer the 3D stage on the HTTPS port, already paired with the same token.
+            if not self._require_remote_token():
+                return
+            return self.send_json({"active": VR_HTTPS_ACTIVE, "port": VR_PORT if VR_HTTPS_ACTIVE else None})
         if path == "/api/remote/state":
             if not self._require_remote_token():
                 return
@@ -993,6 +1224,17 @@ class Handler(SimpleHTTPRequestHandler):
         if youtube_job_match:
             with youtube_jobs_lock:
                 job = youtube_jobs.get(youtube_job_match.group(1))
+                return self.send_json(dict(job) if job else {"stage": "missing", "message": "Processamento não encontrado."}, 200 if job else 404)
+        if path == "/api/auto-sync/model":
+            if not self._is_loopback():
+                return self.send_error(403)
+            if whisper_aligner is None:
+                return self.send_json({"ready": False, "sizeMB": 0, "libraries": "Módulo whisper_aligner não encontrado"})
+            return self.send_json(whisper_aligner.model_status())
+        align_job_match = re.fullmatch(r"/api/auto-sync/align/([a-f0-9-]{36})", path, re.I)
+        if align_job_match:
+            with align_jobs_lock:
+                job = align_jobs.get(align_job_match.group(1))
                 return self.send_json(dict(job) if job else {"stage": "missing", "message": "Processamento não encontrado."}, 200 if job else 404)
         if path == "/api/library":
             return self.send_json(read_library())
@@ -1132,7 +1374,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_error(403)
             try:
                 url = self._read_remote_json(1024).get("url")
-                if url not in {"https://github.com/kaua0f0m", "https://www.youtube.com/@funkyblackcat"}:
+                if url not in ABOUT_LINKS:
                     raise ValueError("Link de atribuição inválido.")
                 if sys.platform == "win32":
                     os.startfile(url)
@@ -1236,14 +1478,98 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": str(error)}, 400)
             except OSError as error:
                 return self.send_json({"error": f"Não consegui salvar a música: {error}"}, 500)
+        if parsed_path in ("/api/remote/pair", "/api/remote/vr-pair"):
+            # PIN pairing (Meta Quest, Android, Google TV). Wrong PINs spend a small budget; once it
+            # is spent the PIN rotates and must be read again from the PC.
+            try:
+                body = self._read_remote_json(1024)
+            except (ValueError, json.JSONDecodeError):
+                return self.send_json({"error": "Pedido inválido."}, 400)
+            supplied = re.sub(r"\D", "", str(body.get("pin", "")))[:6]
+            with vr_pairing_lock:
+                if time.time() < vr_pairing["locked_until"]:
+                    return self.send_json({"error": "Muitas tentativas. Aguarde um minuto e confira o novo código no PC."}, 429)
+                ok = len(supplied) == 6 and hmac.compare_digest(supplied, vr_pairing["pin"])
+                if not ok:
+                    vr_pairing["failures"] += 1
+                    if vr_pairing["failures"] >= VR_PIN_ATTEMPTS:
+                        # Rotate and pause pairing so codes cannot be guessed in bulk.
+                        vr_pairing["pin"] = f"{secrets.randbelow(1_000_000):06d}"
+                        vr_pairing["failures"] = 0
+                        vr_pairing["locked_until"] = time.time() + 60
+            if not ok:
+                time.sleep(0.6)
+                return self.send_json({"error": "Código incorreto. Confira o código de 6 dígitos no PC (Conectar celular → Conectar com código)."}, 403)
+            return self.send_json({"token": REMOTE_TOKEN})
+        if parsed_path == "/api/remote/vr-pin/rotate":
+            if not self._is_loopback():
+                return self.send_error(403)
+            return self.send_json({"vrPin": rotate_vr_pin()})
         if parsed_path == "/api/remote/rotate":
             if not self._is_loopback():
                 return self.send_error(403)
             REMOTE_TOKEN = secrets.token_urlsafe(24)
+            rotate_vr_pin()
             remote_microphone.configure({"session": None})
             with remote_commands_lock:
                 remote_commands.clear()
             return self.send_json({"rotated": True})
+        if parsed_path == "/api/remote/webrtc/offer":
+            if not self._require_remote_token():
+                return
+            try:
+                body = self._read_remote_json()
+                with webrtc_lock:
+                    webrtc_session["active"] = True
+                    webrtc_session["offer"] = body.get("offer")
+                    webrtc_session["answer"] = None
+                    webrtc_session["host_candidates"] = []
+                    webrtc_session["phone_candidates"] = body.get("candidates", [])
+                    webrtc_session["updated"] = time.time()
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if parsed_path == "/api/remote/webrtc/answer":
+            if not self._is_loopback():
+                return self.send_error(403)
+            try:
+                body = self._read_remote_json()
+                with webrtc_lock:
+                    webrtc_session["answer"] = body.get("answer")
+                    if "candidates" in body:
+                        webrtc_session["host_candidates"].extend(body.get("candidates", []))
+                    webrtc_session["updated"] = time.time()
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if parsed_path == "/api/remote/webrtc/candidate":
+            if not self._loopback_or_token():
+                return
+            try:
+                body = self._read_remote_json()
+                role = body.get("role", "phone")
+                candidate = body.get("candidate")
+                if candidate:
+                    with webrtc_lock:
+                        if role == "phone":
+                            webrtc_session["phone_candidates"].append(candidate)
+                        else:
+                            webrtc_session["host_candidates"].append(candidate)
+                        webrtc_session["updated"] = time.time()
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if parsed_path == "/api/remote/webrtc/reset":
+            if not self._loopback_or_token():
+                return
+            with webrtc_lock:
+                webrtc_session["active"] = False
+                webrtc_session["offer"] = None
+                webrtc_session["answer"] = None
+                webrtc_session["phone_candidates"] = []
+                webrtc_session["host_candidates"] = []
+                webrtc_session["updated"] = time.time()
+            return self.send_json({"ok": True})
         if parsed_path == "/api/remote/control":
             if not self._require_remote_token():
                 return
@@ -1331,6 +1657,40 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(result)
             except (ValueError, json.JSONDecodeError) as error:
                 return self.send_json({"error": str(error)}, 400)
+        if parsed_path == "/api/auto-sync/align":
+            if not self._is_loopback():
+                return self.send_error(403)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 5 * 1024 * 1024:
+                    return self.send_json({"error": "Requisição vazia ou grande demais."}, 400)
+                request = json.loads(self.rfile.read(length))
+                song_id = str(request.get("songId") or "")
+                audio_filename = str(request.get("audioFilename") or request.get("audioName") or "").strip()
+                plain_lyrics = str(request.get("plainLyrics") or "").strip()
+                allow_download = request.get("allowDownload") is True
+                if not song_id and not audio_filename:
+                    return self.send_json({"error": "Identificador da música ou áudio ausente."}, 400)
+                if not plain_lyrics:
+                    return self.send_json({"error": "Letra da música ausente para sincronização."}, 400)
+
+                job_id = str(uuid4())
+                with align_jobs_lock:
+                    align_jobs[job_id] = {
+                        "id": job_id,
+                        "songId": song_id,
+                        "stage": "starting",
+                        "progress": 5,
+                        "message": "Inicializando alinhamento com Whisper AI...",
+                        "created": time.time()
+                    }
+                threading.Thread(target=auto_sync_align_worker, args=(job_id, song_id, plain_lyrics, audio_filename, allow_download), daemon=True).start()
+                return self.send_json({"id": job_id, "stage": "starting"}, 202)
+            except (ValueError, json.JSONDecodeError) as error:
+                return self.send_json({"error": str(error)}, 400)
+            except Exception as error:
+                traceback.print_exc()
+                return self.send_json({"error": str(error)}, 500)
         if parsed_path in {"/api/mvsep/config", "/api/mvsep/models", "/api/youtube/search", "/api/youtube/metadata", "/api/youtube/separations", "/api/mvsep/separations", "/api/youtube/video-downloads", "/api/covers/search", "/api/covers/download"}:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
@@ -1507,6 +1867,33 @@ def watch_desktop_parent(httpd):
     threading.Thread(target=watch, name="desktop-parent-watch", daemon=True).start()
 
 
+def start_vr_https(host):
+    """The HTTPS listener (VR stage and phone-microphone WebRTC both need a secure context).
+
+    Uses a certificate generated on this PC (vr_tls), never a key shipped in the repository."""
+    global VR_HTTPS_ACTIVE, VR_HTTPS_ERROR, VR_PORT
+    if os.environ.get("VOXSTAGE_VR", "1") == "0":
+        VR_HTTPS_ERROR = "Modo VR desativado (VOXSTAGE_VR=0)."
+        return None
+    try:
+        VR_PORT = int(os.environ.get("VOXSTAGE_VR_PORT", str(VR_PORT)))
+        lan = get_lan_ipv4()
+        names = ["127.0.0.1", "localhost"] + ([lan] if lan else [])
+        cert_file, key_file = vr_tls.ensure_certificate(DATA_ROOT / ".vr-tls", names)
+        server = ThreadingHTTPServer((host, VR_PORT), Handler)
+        context = vr_tls.server_context(cert_file, key_file)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    except Exception as error:  # VR is optional; never block the main app.
+        VR_HTTPS_ERROR = f"HTTPS do modo VR indisponível: {error}"
+        print(VR_HTTPS_ERROR)
+        return None
+    VR_HTTPS_ACTIVE = True
+    threading.Thread(target=server.serve_forever, name="vr-https", daemon=True).start()
+    if vr_url():
+        print(f"Meta Quest: abra {vr_url()} e digite o código {vr_pairing['pin']}")
+    return server
+
+
 if __name__ == "__main__":
     host = os.environ.get("VOXSTAGE_HOST", "0.0.0.0")
     try:
@@ -1519,6 +1906,7 @@ if __name__ == "__main__":
     try:
         with ThreadingHTTPServer(address, Handler) as httpd:
             watch_desktop_parent(httpd)
+            start_vr_https(host)
             httpd.serve_forever()
     except OSError as error:
         print(f"Não foi possível iniciar em {address[0]}:{address[1]}: {error}")

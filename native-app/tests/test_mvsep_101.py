@@ -73,7 +73,7 @@ class MvsepTests(unittest.TestCase):
             return urlopen(Request(address, data=json.dumps(body).encode(), headers={"Content-Type":"application/json"}))
         try:
             with patch.object(server.os, "startfile", create=True) as opener:
-                for link in ("https://github.com/kaua0f0m", "https://www.youtube.com/@funkyblackcat"):
+                for link in ("https://github.com/kaua0f0m", "https://www.youtube.com/@funkyblackcat", "https://github.com/willzmkv"):
                     with request({"url":link}) as response:
                         self.assertEqual(json.load(response), {"opened":True})
                     opener.assert_called_with(link)

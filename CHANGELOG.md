@@ -1,5 +1,34 @@
 # Changelog
 
+## Novidades da 2.2
+
+Criado por kaua0f0m e Will. Esta versão junta a 2.1 do Will com o palco em VR.
+
+- **Palco 3D para Meta Quest (VR 360°)**, aberto pelo navegador do Quest e servido pelo PC. Você canta no centro de uma arena com a plateia em volta toda, com letra palavra por palavra no painel e nos telões, mixer de stems, fundos 360° (foto ou vídeo 2:1 da música) e realidade mista, que projeta luzes coloridas no chão e nas paredes da sua sala. Leia o QR do PC com o Quest: a página detecta o óculos e oferece um botão grande para entrar no palco, já conectado.
+- **Sincronização automática com IA (Whisper) muito mais precisa.** Ela não pula mais versos repetidos e não se perde em notas longas e silêncios. Num teste com letra de referência, o erro médio por linha caiu de 3,3 s para 0,8 s, levando cerca de 1 a 1,5 min por música. O modelo de IA (~145 MB) é baixado uma única vez, na primeira sincronização, mediante confirmação. Backing e Voz 2 são unificados na Voz 1 antes de sincronizar.
+- **Retorno de voz com efeitos de estúdio** (reverb, eco, presença e compressão) agora também no Android, Google TV e no palco VR. No Android ele roda nativo, com baixa latência.
+- **Conectar com código:** Android, Google TV e Quest se conectam ao PC digitando o endereço e um código de 6 dígitos, sem câmera. O painel de conexão do PC foi simplificado.
+- **Letras palavra por palavra do lrc.red** (experimental e opcional, em Configurações → Nuvem), com limite de uma consulta por minuto e sempre por pedido seu.
+- **Tela cheia no palco:** novo botão e F11 usando a tela cheia nativa da janela, sem o travamento do mouse. O palco continua abrindo em janela, e Minimizar sai do palco mantendo a música tocando.
+- Créditos e atribuições com links para cada projeto usado.
+- Correções: o servidor HTTPS gera um certificado próprio em cada PC (a chave que tinha sido publicada foi removida); o microfone pelo celular exige a sessão do PC; arquivos que faltavam nos pacotes Android e Windows foram incluídos; o botão Auto-Sincronizar do editor de sync volta a aplicar os tempos.
+
+## Novidades da 2.1.0
+
+- **Sincronização Automática com IA Local (Whisper AI)**:
+  - Alinhamento automático inteligente de letras com precisão no nível de palavras (*word-level timing*), sem depender do MVSEP e 100% offline.
+  - Modelo Whisper neural integrado localmente com resolução acústica fonema por fonema.
+  - Barra de progresso visual em tempo real integrada à interface com estilo monocromático nativo.
+  - Suporte completo a músicas personalizadas, geradas por IA (Suno, Udio) ou sem correspondência no catálogo online.
+- **Retorno de Voz em Tempo Real com Efeitos de Estúdio**:
+  - Novo recurso de monitoramento vocal para ouvir a própria voz ao cantar.
+  - Processador de áudio com Reverb de estúdio (convolução estéreo), Delay/Eco sutil e presença vocal (equalização paramétrica e compressão).
+  - Controle de volume independente do microfone e botão de alternância rápida na HUD do palco.
+- **Correções Críticas**:
+  - Correção do travamento de mouse no Windows em tela cheia na sincronização manual.
+  - Correção na resolução de URLs de mídia para evitar erros de leitura de áudio.
+  - Resolução definitiva de erros de propriedades indefinidas de tempos de versos no reprodutor.
+
 ## Novidades da 2.0
 
 - Interface renovada para cada plataforma: biblioteca e fila lateral no PC, navegação inferior no Android e menus adaptados ao controle remoto na TV. Adição de músicas guiada, configurações reorganizadas e pareamento com mais espaço.

@@ -44,3 +44,13 @@ native-app/src-tauri/gen/android/app/src/main/assets/yt-dlp-*.zip
 
 # Local interface concepts and previews.
 design/
+
+# Certificado HTTPS local do modo VR (Meta Quest)
+.vr-tls/
+
+# Chaves TLS nunca vão para o repositório (o servidor gera as suas em .vr-tls/)
+cert.pem
+key.pem
+
+# Modelo de IA (Whisper) baixado sob demanda
+/models/

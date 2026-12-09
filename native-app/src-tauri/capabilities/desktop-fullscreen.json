@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-fullscreen",
+  "description": "The packaged interface is served by the local backend (http://127.0.0.1:8000). It may only toggle and read the main window's native fullscreen (the stage's Tela cheia button and F11). Native fullscreen avoids WebView2's DOM fullscreen freeze fixed in PR #1.",
+  "windows": ["main"],
+  "platforms": ["windows", "linux", "macOS"],
+  "remote": {
+    "urls": ["http://127.0.0.1:8000/*"]
+  },
+  "permissions": [
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen"
+  ]
+}

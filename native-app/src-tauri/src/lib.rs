@@ -982,6 +982,37 @@ async fn mobile_remote_request(
     send_pc_remote_json(&pc_remote_client()?, &base, token, "/api/remote/request", Some(payload)).await
 }
 
+/// Pair with a PC by its local address and the 6-digit code shown under
+/// "Conectar" (same code the Meta Quest uses). Returns the remote token.
+#[tauri::command]
+async fn mobile_pair_with_code(address: String, code: String) -> Result<Value, String> {
+    let address = address.trim().trim_start_matches("http://").trim_end_matches('/');
+    if address.is_empty() || address.contains(['/', '#', '?', '@', ' ']) {
+        return Err("Digite só o endereço do PC, por exemplo 192.168.0.10.".into());
+    }
+    let with_port = if address.contains(':') { address.to_string() } else { format!("{address}:8000") };
+    let base_url = format!("http://{with_port}/");
+    let base = pc_library_url(&base_url)?;
+    let code: String = code.chars().filter(char::is_ascii_digit).collect();
+    if code.len() != 6 { return Err("O código tem 6 dígitos.".into()); }
+    let mut url = base.clone();
+    url.set_path("/api/remote/pair");
+    let response = pc_remote_client()?
+        .post(url)
+        .json(&json!({"pin": code}))
+        .send()
+        .await
+        .map_err(|error| format!("Não encontrei o VoxStage nesse endereço: {error}"))?;
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(body["error"].as_str().map(str::to_owned).unwrap_or_else(|| format!("O PC respondeu com HTTP {status}.")));
+    }
+    let token = body["token"].as_str().ok_or("O PC enviou uma resposta inválida.")?;
+    checked_remote_token(token)?;
+    Ok(json!({"baseUrl": base.as_str().trim_end_matches('/'), "token": token}))
+}
+
 #[tauri::command]
 async fn mobile_get_pc_library(base_url: String, token: String) -> Result<Vec<Value>, String> {
     let base = pc_library_url(&base_url)?;
@@ -1226,6 +1257,7 @@ pub fn run() {
         mobile_write_file_chunk,
         mobile_archive,
         mobile_get_pc_library,
+        mobile_pair_with_code,
         mobile_import_pc_songs,
         mobile_send_pc_song,
         mobile_pc_transfer_status,

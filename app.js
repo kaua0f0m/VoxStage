@@ -113,6 +113,7 @@ const mediaUrl = name => {
   }
   return `/music/${encodeURIComponent(name)}`;
 };
+window.mediaUrl = mediaUrl;
 const extension = name => (name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin';
 
 // A text selection can finish over a dialog backdrop (or the sync stage).
@@ -476,6 +477,23 @@ if (mobileNative) {
   syncDialog.querySelectorAll('[data-pc-control]').forEach(button => button.onclick = () => sendPcRemoteControl(button.dataset.pcControl));
   $('pcSendRequest').onclick = () => sendPcRemoteRequest();
   $('pcSyncFind').onclick = findPcSongs;
+  // Pair by typing the PC address + 6-digit code (no camera needed — handy on Google TV).
+  $('pcSyncLink').insertAdjacentHTML('beforebegin', `<section class="pc-code-pair"><b>Conectar com código</b><p>No PC, abra Conectar celular e veja o endereço e o código de 6 dígitos.</p><div><input class="field" id="pcCodeAddress" inputmode="decimal" autocomplete="off" placeholder="Endereço do PC (ex.: 192.168.0.10)"><input class="field" id="pcCodeValue" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Código"><button class="btn" id="pcCodeConnect" type="button">Conectar</button></div><small class="pc-code-or">ou use o link / QR</small></section>`);
+  qrStyle.textContent += `.pc-code-pair{margin:12px 0 4px;padding:12px;border:1px solid #3a4a2a;border-radius:12px;background:#1b2016}.pc-code-pair b{font:700 13px Manrope;color:#d4fb69}.pc-code-pair p{margin:4px 0 8px;color:#aab09f;font-size:11px}.pc-code-pair>div{display:grid;grid-template-columns:minmax(0,1fr) 110px auto;gap:8px;align-items:center}.pc-code-pair .field{margin:0}#pcCodeValue{text-align:center;letter-spacing:4px;font-weight:800}.pc-code-or{display:block;margin-top:9px;color:#777;font-size:10px;text-align:center}@media(max-width:520px){.pc-code-pair>div{grid-template-columns:1fr 1fr}.pc-code-pair>div .btn{grid-column:1/-1}}`;
+  $('pcCodeAddress').value = localStorage.getItem('voxstage-pc-code-address') || '';
+  $('pcCodeConnect').onclick = async () => {
+    const button = $('pcCodeConnect'); button.disabled = true;
+    $('pcSyncStatus').textContent = 'Conectando ao PC…';
+    try {
+      const address = $('pcCodeAddress').value.trim();
+      const result = await mobileInvoke('mobile_pair_with_code', {address, code: $('pcCodeValue').value});
+      localStorage.setItem('voxstage-pc-code-address', address);
+      $('pcSyncLink').value = `${result.baseUrl}/remote#${result.token}`;
+      $('pcCodeValue').value = '';
+      await findPcSongs();
+    } catch (error) { $('pcSyncStatus').textContent = String(error?.message || error); }
+    finally { button.disabled = false; }
+  };
   const startPcQrScanner = async () => {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este Android não liberou acesso direto à câmera. Use “Ler QR de uma foto” ou cole o link.');
@@ -569,6 +587,7 @@ loadSongs = async function () {
     await mobileStorageReady;
     songs = await api('/api/library');
     songs.forEach(song => { song.coverUrl = mediaUrl(song.cover); });
+    window.songs = songs;
     render();
   } catch (error) {
     console.error(error);
@@ -583,7 +602,7 @@ render = function () {
   libraryDisplayOrder=list.map(song=>song.id);
   $('songCount').textContent = songs.filter(song => showHiddenSongs || !song.hidden).length;
   $('grid').classList.toggle('compact-view', compactTrackView);
-  $('grid').innerHTML = list.length ? list.map((song, index) => { return `<article class="track" data-song-id="${esc(song.id)}"><div class="cover c${index % 6 + 1}"><span class="cover-letter">${esc((song.title || '♫')[0].toUpperCase())}</span>${song.cover ? `<img class="cover-image" src="${mediaUrl(song.cover)}" alt="Capa de ${esc(song.title)}">` : ''}<button class="track-play" data-play="${song.id}" aria-label="Tocar ${esc(song.title)}">▶</button></div><div class="track-info"><div class="track-title" title="${esc(song.title)}">${esc(song.title)}</div><div class="track-artist">${esc(song.artist || 'Artista desconhecido')}</div><div class="track-meta"><span class="tag">${song.separationStatus === 'pending' ? 'Não separada' : song.back ? '3 stems' : '2 stems'}</span><div class="track-actions"><button class="action-icon ${song.favorite ? 'is-fav' : ''}" title="${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}" aria-label="${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}" data-fav="${song.id}">★</button><div class="track-menu-wrap"><button class="action-icon track-menu-toggle" title="Mais opções" aria-label="Mais opções para ${esc(song.title)}" aria-expanded="false" data-menu-toggle="${song.id}">⋮</button><div class="track-menu" data-track-menu="${song.id}" hidden><button type="button" data-add-queue="${esc(song.id)}">＋ <span>Adicionar à fila</span></button><button type="button" data-fav="${esc(song.id)}">☆ <span>${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</span></button>${song.source && !song.lead ? `<button type="button" data-mvsep-separate="${song.id}">✦ <span>Separar com MVSEP</span></button>` : ''}<button type="button" data-export-song="${song.id}">⇩ <span>Exportar música</span></button><button type="button" data-edit="${song.id}">✎ <span>Editar música</span></button><button type="button" data-hide-song="${song.id}">◌ <span>${song.hidden ? "Mostrar música" : "Ocultar música"}</span></button><button type="button" class="menu-delete" data-delete="${song.id}">× <span>Apagar música</span></button></div></div></div></div></div></article>`; }).join('') : `<div class="empty">${favoriteOnly ? 'Você ainda não favoritou músicas.' : songs.length ? 'Nenhuma música encontrada.' : 'Sua biblioteca está vazia. Adicione uma música para começar.'}</div>`;
+  $('grid').innerHTML = list.length ? list.map((song, index) => { return `<article class="track" data-song-id="${esc(song.id)}"><div class="cover c${index % 6 + 1}"><span class="cover-letter">${esc((song.title || '♫')[0].toUpperCase())}</span>${song.cover ? `<img class="cover-image" src="${mediaUrl(song.cover)}" alt="Capa de ${esc(song.title)}">` : ''}<button class="track-play" data-play="${song.id}" aria-label="Tocar ${esc(song.title)}">▶</button></div><div class="track-info"><div class="track-title" title="${esc(song.title)}">${esc(song.title)}</div><div class="track-artist">${esc(song.artist || 'Artista desconhecido')}</div><div class="track-meta"><span class="tag">${song.separationStatus === 'pending' ? 'Não separada' : song.back ? '3 stems' : '2 stems'}</span><div class="track-actions"><button class="action-icon ${song.favorite ? 'is-fav' : ''}" title="${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}" aria-label="${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}" data-fav="${song.id}">★</button><div class="track-menu-wrap"><button class="action-icon track-menu-toggle" title="Mais opções" aria-label="Mais opções para ${esc(song.title)}" aria-expanded="false" data-menu-toggle="${song.id}">⋮</button><div class="track-menu" data-track-menu="${song.id}" hidden><button type="button" data-add-queue="${esc(song.id)}">＋ <span>Adicionar à fila</span></button><button type="button" data-fav="${esc(song.id)}">☆ <span>${song.favorite ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}</span></button>${song.source && !song.lead ? `<button type="button" data-mvsep-separate="${song.id}">✦ <span>Separar com MVSEP</span></button>` : ''}<button type="button" data-auto-sync="${esc(song.id)}">⟲ <span>Auto-sincronizar letra</span></button><button type="button" data-export-song="${song.id}">⇩ <span>Exportar música</span></button><button type="button" data-edit="${song.id}">✎ <span>Editar música</span></button><button type="button" data-hide-song="${song.id}">◌ <span>${song.hidden ? "Mostrar música" : "Ocultar música"}</span></button><button type="button" class="menu-delete" data-delete="${song.id}">× <span>Apagar música</span></button></div></div></div></div></div></article>`; }).join('') : `<div class="empty">${favoriteOnly ? 'Você ainda não favoritou músicas.' : songs.length ? 'Nenhuma música encontrada.' : 'Sua biblioteca está vazia. Adicione uma música para começar.'}</div>`;
   if (compactTrackView) document.querySelectorAll('.grid.compact-view .track').forEach(card => {
     const coverImage = card.querySelector('.cover-image');
     if (coverImage) card.style.setProperty('--track-cover', `url("${coverImage.src}")`);
@@ -1277,7 +1296,7 @@ function editSong(id) {
   if (!song) return;
   const draftId = `edit:${id}`;
   if (uploadDrafts.has(draftId)) { activateUploadDraft(draftId); showModal(); return; }
-  captureUploadDraft(); activeUploadDraftId = draftId; editingSong = song;
+  captureUploadDraft(); activeUploadDraftId = draftId; editingSong = song; window.editingSong = editingSong;
   draftLyrics = null;
   $('draftLyricsStatus').textContent = editingSong.syncedLyrics ? `Letra salva: ${editingSong.lyricTrack || editingSong.title}` : 'Opcional · você pode buscar pela internet';
   chosenFiles = ['source', 'inst', 'lead', 'back', 'cover', 'background', 'backgroundVideo']
@@ -1584,11 +1603,23 @@ stopSong = function () {
   playing = false;
   stopActiveSources();
   playbackBase = 0; playbackStartContextTime = 0; waveformPeaks = null;
-  current = null;
+  current = null; window.current = null;
   updateSongVolumeControls(null);
   if (mobileNative) try { window.VoxStageMedia?.clear(); } catch {}
   setPlayBusy(false);
   if ($('nowLyric')) { $('nowLyric').textContent = ''; $('nowLyric').hidden = true; }
+  if ($('nowTitle')) $('nowTitle').textContent = 'Escolha uma música';
+  if ($('nowArtist')) $('nowArtist').textContent = 'Seu palco está esperando';
+  if ($('miniCover')) { $('miniCover').textContent = '♫'; $('miniCover').className = 'mini-cover'; }
+  if ($('dispTrack')) $('dispTrack').textContent = '';
+  if ($('playBtn')) $('playBtn').textContent = '▶';
+  if ($('dispPlay')) $('dispPlay').textContent = '▶';
+  if ($('currentTime')) $('currentTime').textContent = '0:00';
+  if ($('duration')) $('duration').textContent = '0:00';
+  if ($('dispTime')) $('dispTime').textContent = '0:00';
+  if ($('seek')) $('seek').value = 0;
+  if ($('dispSeek')) $('dispSeek').value = 0;
+  if (typeof setMiniStage === 'function') setMiniStage(null);
   drawWaveform();
 };
 
@@ -1920,8 +1951,12 @@ function positionVocalPause(seconds, lineIndex) {
   let atEnd = false;
   const lastIndex = leadLines.length ? current.lyricLines.lastIndexOf(leadLines.at(-1)) : -1;
   const duration = current.buffers?.Inst?.duration ? current.buffers.Inst.duration * 1000 : 0;
-  const manualMark = (current.manualVocalSilences || []).find(mark=>milliseconds >= Number(mark.startMs) && milliseconds <= (mark.endMs == null ? (duration || Infinity) : Number(mark.endMs)));
-  if (manualMark?.endMs == null && duration && milliseconds >= Number(manualMark.startMs)) atEnd = true;
+  const manualMark = (current?.manualVocalSilences || []).filter(Boolean).find(mark => {
+    const s = Number(mark?.startMs);
+    const e = mark?.endMs == null ? (duration || Infinity) : Number(mark?.endMs);
+    return Number.isFinite(s) && milliseconds >= s && milliseconds <= e;
+  });
+  if (manualMark?.endMs == null && duration && Number.isFinite(Number(manualMark?.startMs)) && milliseconds >= Number(manualMark.startMs)) atEnd = true;
   if (!manualMark && !atBeginning && lineIndex === lastIndex && duration) {
     const silenceStart = vocalSilenceEnd(lastIndex, duration);
     atEnd = silenceStart !== null && milliseconds >= silenceStart;
@@ -1935,10 +1970,11 @@ function isProfanityOccurrence(lineIndex, wordIndex, word) {
 }
 function activeCensorCue(milliseconds) {
   if (processingSettings.muteProfanity !== true) return false;
-  return (current?.profanityCues || []).some(cue => {
-    const line = current?.lyricLines?.[Number(cue.lineIndex)];
-    const word = line && lyricWordEntries(line.text)[Number(cue.wordIndex)]?.word;
-    return word && lyricTokenKey(word) === lyricTokenKey(cue.word)
+  return (current?.profanityCues || []).filter(Boolean).some(cue => {
+    const line = current?.lyricLines?.[Number(cue?.lineIndex)];
+    const word = line && lyricWordEntries(line.text)[Number(cue?.wordIndex)]?.word;
+    return word && cue && lyricTokenKey(word) === lyricTokenKey(cue.word)
+      && Number.isFinite(Number(cue?.startMs)) && Number.isFinite(Number(cue?.endMs))
       && milliseconds >= Number(cue.startMs) && milliseconds < Number(cue.endMs);
   });
 }
@@ -2119,19 +2155,20 @@ function lyricPlaybackTracks() {
   // An independently synced backing replaces the same phrase embedded in the
   // main LRC, even when its timestamp differs. Repeated phrases within one
   // source remain distinct.
-  const explicitRows = backing.filter(row=>row.source==='backing');
-  const backingRows = backing.filter(row=>row.source!=='inline-backing' || !explicitRows.some(explicit=>lyricTokenKey(explicit.text)===lyricTokenKey(row.text) && Math.abs(explicit.startMs-row.startMs)<8000));
-  display.classList.toggle('has-second-voice',duet.some(row=>row.source==='parallel'));
+  const explicitRows = backing.filter(row => row && row.source === 'backing');
+  const backingRows = backing.filter(row => row && (row.source !== 'inline-backing' || !explicitRows.some(explicit => explicit && lyricTokenKey(explicit.text) === lyricTokenKey(row.text) && Math.abs((explicit.startMs || 0) - (row.startMs || 0)) < 8000)));
+  display.classList.toggle('has-second-voice', duet.some(row => row && row.source === 'parallel'));
   const audioEnd = (current.buffers?.Inst?.duration || 0) * 1000;
-  for(const [rows,ends,timings] of [[backingRows,current.backingLineEnds,current.backingWordTimings],[duet,current.parallelLineEnds,current.parallelWordTimings],[lead,current.lyricLineEnds,current.wordTimings]]) rows.forEach((row,index) => {
-    const explicit = Number(ends?.[row.lineIndex]);
-    const cues = timings?.find(item=>Number(item.lineIndex)===row.lineIndex)?.words || [];
-    const cueEnd = cues.reduce((last,cue)=>Math.max(last,Number(cue.end)*1000||0),0);
+  for(const [rows,ends,timings] of [[backingRows,current.backingLineEnds,current.backingWordTimings],[duet,current.parallelLineEnds,current.parallelWordTimings],[lead,current.lyricLineEnds,current.wordTimings]]) rows.filter(Boolean).forEach((row,index) => {
+    const explicit = Number(ends?.[row?.lineIndex]);
+    const cues = timings?.find(item => Number(item?.lineIndex) === row?.lineIndex)?.words || [];
+    const cueEnd = cues.reduce((last,cue) => Math.max(last, Number(cue?.end) * 1000 || 0), 0);
     const nextStart = rows[index+1]?.startMs ?? Infinity;
-    const plausible = value => Number.isFinite(value) && value > row.startMs && (!audioEnd || value < audioEnd-120 || value-row.startMs < 15000);
+    const rowStart = Number(row?.startMs) || 0;
+    const plausible = value => Number.isFinite(value) && value > rowStart && (!audioEnd || value < audioEnd-120 || value-rowStart < 15000);
     // A backing without a marked end must never remain active until a distant
     // phrase. The short estimate is only a visual fallback.
-    row.endMs = plausible(explicit) ? explicit : plausible(cueEnd) ? cueEnd : row.startMs + Math.min(3200,Math.max(900,lyricWordEntries(row.text).length*380));
+    row.endMs = plausible(explicit) ? explicit : plausible(cueEnd) ? cueEnd : rowStart + Math.min(3200,Math.max(900,lyricWordEntries(row?.text || '').length*380));
     row.endMs = Math.min(row.endMs,nextStart,audioEnd||Infinity);
   });
   current.playbackTracks = {lines,backingEnds:current.backingLineEnds,censorCues:current.profanityCues,silences:current.manualVocalSilences,audioDuration:current.buffers?.Inst?.duration,lead,backing:backingRows,duet,silence:current.manualVocalSilences||[],censor:current.profanityCues||[]};
@@ -2142,19 +2179,19 @@ function backingLineEndMs(index) {
 }
 function updateParallelLyrics(seconds=0) {
   if(!current)return;
-  const ms=seconds*1000,tracks=lyricPlaybackTracks(),rows=tracks.duet.filter(row=>row.source==='parallel');
-  const latest=rows.findLast(item=>ms>=item.startMs);
-  const lead=tracks.lead.find(item=>item.lineIndex===current.lyricIndex);
-  const leadAtTime=lead&&ms>=lead.startMs&&ms<lead.endMs?lead:null;
+  const ms=seconds*1000,tracks=lyricPlaybackTracks(),rows=(tracks.duet||[]).filter(row=>row&&row.source==='parallel');
+  const latest=rows.findLast(item=>item&&ms>=Number(item.startMs));
+  const lead=(tracks.lead||[]).find(item=>item&&item.lineIndex===current.lyricIndex);
+  const leadAtTime=lead&&Number.isFinite(Number(lead.startMs))&&ms>=Number(lead.startMs)&&ms<Number(lead.endMs)?lead:null;
   // Once the same phrase has met, keep its single visual in place until either
   // track advances. Ending one voice must not move the phrase into the solo lane.
   // Derive this from the timelines so seeking gives the same result as playback.
   const merged=Boolean(latest&&lead&&latest.phraseKey&&latest.phraseKey===lead.phraseKey
-    && Math.max(latest.startMs,lead.startMs)<Math.min(latest.endMs,lead.endMs)
-    && ms>=Math.max(latest.startMs,lead.startMs));
-  const soloHeld=latest&&(!lead||latest.startMs>=lead.endMs);
-  const row=latest&&(ms<latest.endMs||merged||soloHeld)?latest:null,lineIndex=row?.lineIndex??-1;
-  const rowActive=Boolean(row&&ms<row.endMs);
+    && Math.max(Number(latest.startMs)||0,Number(lead.startMs)||0)<Math.min(Number(latest.endMs)||0,Number(lead.endMs)||0)
+    && ms>=Math.max(Number(latest.startMs)||0,Number(lead.startMs)||0));
+  const soloHeld=latest&&(!lead||Number(latest.startMs)>=Number(lead.endMs));
+  const row=latest&&(ms<Number(latest.endMs)||merged||soloHeld)?latest:null,lineIndex=row?.lineIndex??-1;
+  const rowActive=Boolean(row&&ms<Number(row.endMs));
   const leadNode=$('lyricCurrentLine'),root=$('lyrics'),wordMode=current.wordByWordEnabled!==false;
   root.classList.toggle('voices-overlap',Boolean(rowActive&&leadAtTime));
   root.classList.toggle('voices-merged',merged);
@@ -2177,7 +2214,7 @@ function updateParallelLyrics(seconds=0) {
   if(rowActive&&wordMode){
     const positions=VoxStageLyrics.cuePositions({text:lyricWords(raw).join(' '),words});
     for(const [index,cue] of positions)if((!row.activeWordIndices||row.activeWordIndices.includes(index))&&ms>=cue.start*1000&&ms<=cue.end*1000+240)active=index;
-    if(!words.length){const targets=row.activeWordIndices||spans.map((_,index)=>index);active=targets[Math.min(targets.length-1,Math.max(0,Math.floor((ms-row.startMs)/Math.max(1,row.endMs-row.startMs)*targets.length)))]??-1;}
+    if(!words.length){const targets=row.activeWordIndices||spans.map((_,index)=>index);const rowStart=Number(row?.startMs)||0,rowEnd=Number(row?.endMs)||rowStart+1000;active=targets[Math.min(targets.length-1,Math.max(0,Math.floor((ms-rowStart)/Math.max(1,rowEnd-rowStart)*targets.length)))]??-1;}
   }
   const nextPart=active>=0&&lyricWordEntries(raw)[active+1]?.joiner&&(!row.activeWordIndices||row.activeWordIndices.includes(active+1))?active+1:-1;
   spans.forEach((span,index)=>{span.classList.toggle('active',index===active);span.classList.toggle('upcoming',index===nextPart);});
@@ -2217,7 +2254,7 @@ function updateParallelLyrics(seconds=0) {
 function updateBackingLyrics(seconds = 0) {
   if (!current) return;
   const ms = seconds * 1000;
-  const row = lyricPlaybackTracks().backing.findLast(item=>ms>=item.startMs && ms<item.endMs);
+  const row = (lyricPlaybackTracks().backing || []).findLast(item=>item&&Number.isFinite(Number(item.startMs))&&ms>=Number(item.startMs)&&ms<Number(item.endMs));
   const index = row?.lineIndex ?? -1;
   const lines = current.lyricLines || [];
   const rawText = index >= 0 ? lines[index]?.text || '' : '';
@@ -2299,8 +2336,8 @@ function updateLyrics(seconds = 0) {
   }
   updateVocalPause(seconds);
   const ms = seconds * 1000;
-  const leadRows = lyricPlaybackTracks().lead;
-  const activeLead = leadRows.findLast(row=>row.startMs<=ms);
+  const leadRows = lyricPlaybackTracks().lead || [];
+  const activeLead = leadRows.findLast(row=>row&&Number.isFinite(Number(row.startMs))&&Number(row.startMs)<=ms);
   const index = activeLead?.lineIndex ?? -1;
   const nextIndex = leadRows.find(row=>row.lineIndex>index)?.lineIndex;
   updateBackingLyrics(seconds);
@@ -2337,6 +2374,7 @@ let lyricsDialogContext = 'current';
 let lyricsSearchSequence = 0;
 let lyricsSearchController = null;
 function openLyricsDialog(context = 'current') {
+  window.current = current; window.editingSong = editingSong;
   lyricsDialogContext = context;
   const source = context === 'draft' ? {title: $('titleInput').value, artist: $('artistInput').value} : current;
   $('lyricsDialogTitle').textContent = context === 'draft' ? 'Adicionar letra à música' : 'Letras sincronizadas';
@@ -2379,6 +2417,7 @@ async function searchLyrics(automatic = false) {
     (context === 'draft' ? activeUploadDraftId === sourceId : current?.id === sourceId) &&
     (automatic || lyricsDialogContext === context && $('lyricsDialog').classList.contains('show'));
   if (!automatic) $('lyricsResults').innerHTML = '<div class="lyrics-empty">Buscando no catálogo…</div>';
+  if (!automatic) offerLrcRed(query, context, isCurrent, controller.signal);
   lyricStatus(`Buscando “${query}”…`);
   try {
     let response;
@@ -2425,6 +2464,64 @@ async function searchLyrics(automatic = false) {
   }
 }
 
+// ---- lrc.red (experimental, opt-in): word-by-word lyrics with a strict request budget.
+function lrcRedBox() {
+  let box = $('lyricsResultsLrcRed');
+  if (!box) {
+    // Same grid cell as the LRCLIB results, on top of them.
+    const results = $('lyricsResults'), column = document.createElement('div');
+    column.className = 'lyrics-results-column';
+    box = document.createElement('div'); box.id = 'lyricsResultsLrcRed'; box.className = 'lyrics-results-lrcred';
+    results.replaceWith(column);
+    column.append(box, results);
+  }
+  return box;
+}
+// lrc.red never searches on its own (opening the Lyrics dialog pre-fills and searches
+// LRCLIB): it needs an explicit tap, because each query spends its tight rate limit.
+// Results already in the local cache are shown for free.
+function offerLrcRed(query, context, isCurrent, signal) {
+  const lrcRed = window.VoxStageLrcRed;
+  const box = lrcRedBox();
+  if (!lrcRed?.enabled) { box.innerHTML = ''; return; }
+  const cachedHits = lrcRed.cachedSearch(query);
+  if (cachedHits) { renderLrcRedResults(cachedHits, context); return; }
+  box.innerHTML = `<button type="button" class="btn secondary lrcred-search" id="lrcRedSearch">Buscar “${esc(query)}” no lrc.red <small>palavra por palavra · usa 1 consulta</small></button>`;
+  $('lrcRedSearch').onclick = () => loadLrcRedResults(query, context, isCurrent, signal);
+}
+function renderLrcRedResults(hits, context) {
+  const box = lrcRedBox();
+  box.innerHTML = hits.length ? hits.map((hit, index) => `<button class="lyrics-result lrcred-result" data-lrcred-index="${index}"><span class="lyrics-result-main"><strong>${esc(hit.title || 'Faixa sem título')}</strong><small>${esc(hit.artist || 'Artista desconhecido')}${hit.album ? ` · ${esc(hit.album)}` : ''}</small></span><span class="lyrics-badge synced">Palavra por palavra · lrc.red</span><span class="lyrics-use">Usar letra →</span></button>`).join('') : '<div class="lyrics-empty">lrc.red: nada encontrado para essa busca.</div>';
+  box.querySelectorAll('[data-lrcred-index]').forEach(button => button.onclick = () => useLrcRedHit(hits[Number(button.dataset.lrcredIndex)], context));
+}
+async function loadLrcRedResults(query, context, isCurrent, signal) {
+  const lrcRed = window.VoxStageLrcRed;
+  const box = lrcRedBox();
+  if (!lrcRed?.enabled) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="lyrics-empty">lrc.red: buscando…</div>';
+  try {
+    const hits = await lrcRed.search(query, {signal, onWait: seconds => { if (isCurrent()) box.innerHTML = `<div class="lyrics-empty">lrc.red: aguardando o limite de consultas (${seconds} s)…</div>`; }});
+    if (!isCurrent()) return;
+    renderLrcRedResults(hits, context);
+  } catch (error) {
+    if (error.name === 'AbortError' || !isCurrent()) return;
+    box.innerHTML = `<div class="lyrics-empty">lrc.red: ${esc(error.message)}</div>`;
+  }
+}
+async function useLrcRedHit(hit, context) {
+  if (!hit) return;
+  lrcRedBox().querySelectorAll('button').forEach(button => button.disabled = true);
+  try {
+    const voices = await window.VoxStageLrcRed.lyrics(hit.isrc, {onWait: seconds => lyricStatus(`lrc.red: aguardando ${seconds} s para baixar a letra (limite de 1 consulta por minuto)…`)});
+    lyricStatus('Letra palavra por palavra recebida do lrc.red.');
+    await useLyricCandidate({...VoxStageLyrics.storage(voices), trackName: hit.title, artistName: hit.artist, albumName: hit.album, lyricProvider: 'lrc.red', lyricVoices: voices}, context);
+  } catch (error) {
+    if (error.name !== 'AbortError') lyricStatus(error.message);
+  } finally {
+    lrcRedBox().querySelectorAll('button').forEach(button => button.disabled = false);
+  }
+}
+
 async function useLyricCandidate(matchOrIndex, context = lyricsDialogContext) {
   const match = typeof matchOrIndex === 'number' ? lyricCandidates[matchOrIndex] : matchOrIndex;
   if (!match) return;
@@ -2432,7 +2529,7 @@ async function useLyricCandidate(matchOrIndex, context = lyricsDialogContext) {
   const plainLyrics = match.plainLyrics || (match.syncedLyrics ? match.syncedLyrics.split(/\r?\n/).map(row => row.replace(/^\s*\[[^\]]+\]\s*/, '')).join('\n') : '');
   if (!lines.length && !plainLyrics.trim()) { lyricStatus('Esta versão não trouxe texto de letra. Escolha outra.'); return; }
   let selection = {syncedLyrics: lines.length ? match.syncedLyrics : '', plainLyrics, lyricTrack: match.trackName || current?.title || $('titleInput').value, lyricArtist: match.artistName || current?.artist || $('artistInput').value, lyricProvider: match.lyricProvider || 'LRCLIB', lyricVoices:null, wordTimings: [], parallelWordTimings: [], parallelLineStarts: [], parallelLineEnds: [], parallelSyncedLyrics:'',parallelPlainLyrics:'',lyricLineEnds: [], backingSyncedLyrics: '', backingPlainLyrics: '', backingWordTimings: [], backingLineEnds: []};
-  const incomingVoices=VoxStageLyrics.fromLegacy(selection,legacyUnifiedLyricsForSong(selection),lyricWordEntries);
+  const incomingVoices=match.lyricVoices?VoxStageLyrics.normalize(match.lyricVoices):VoxStageLyrics.fromLegacy(selection,legacyUnifiedLyricsForSong(selection),lyricWordEntries);
   selection={...selection,...VoxStageLyrics.storage(incomingVoices)};
   if (context === 'draft') {
     draftLyrics = selection;
@@ -2468,7 +2565,7 @@ async function useLyricCandidate(matchOrIndex, context = lyricsDialogContext) {
 
 playSong = async function (id) {
   const song = songs.find(item => item.id === id); if (!song) return;
-  stopSong(); current = {...song, buffers: {}}; waveformPeaks = null;
+  stopSong(); current = {...song, buffers: {}}; window.current = current; waveformPeaks = null;
   updateSongVolumeControls(song);
   updateWordSyncToggle();
   setPlayBusy(true);
@@ -2639,7 +2736,7 @@ $('debugApplyInterfaceFormat').onclick=()=>{
   const format=$('debugInterfaceFormat').value;if(!['auto','pc','tv','phone'].includes(format))return;
   try{if(format==='auto')localStorage.removeItem('voxstage-debug-format');else localStorage.setItem('voxstage-debug-format',format);captureUploadDraft();location.reload();}catch{toast('Não consegui guardar o formato de teste.');}
 };
-settingsPanes.about.innerHTML=`<section class="about-app"><img src="branding/voxstage-animated.svg" alt="Logo do VoxStage" width="112" height="112"><h3>VoxStage</h3><span id="aboutAppVersion" class="about-version" aria-label="Versão do aplicativo"></span><p>Feito por <a href="https://github.com/kaua0f0m" target="_blank" rel="noopener noreferrer">kaua0f0m</a></p><p>Inspirado no software de <a href="https://www.youtube.com/@funkyblackcat" target="_blank" rel="noopener noreferrer">FunkyBlackCat</a></p><details class="about-credits"><summary>Atribuições e licenças</summary><div><p>Tipografia: Nunito, Manrope, DM Sans, Outfit e Rubik · SIL Open Font License.</p><p>Velocidade e tom: SoundTouchJS · MPL-2.0.</p><p>Capas: Cover Art Archive · MusicBrainz e Internet Archive; catálogo iTunes; miniaturas do YouTube.</p><p>Downloads: yt-dlp e yt-dlp-android · licenças dos projetos originais.</p><p>Letras: LRCLIB. Separação na nuvem: MVSEP.</p><p>As licenças completas acompanham o pacote em THIRD_PARTY_NOTICES.md e nos arquivos de cada componente.</p></div></details></section>`;
+settingsPanes.about.innerHTML=`<section class="about-app"><img src="branding/voxstage-animated.svg" alt="Logo do VoxStage" width="112" height="112"><h3>VoxStage</h3><span id="aboutAppVersion" class="about-version" aria-label="Versão do aplicativo"></span><p>Criado por <a href="https://github.com/kaua0f0m" target="_blank" rel="noopener noreferrer">kaua0f0m</a> e <a href="https://github.com/willzmkv" target="_blank" rel="noopener noreferrer">Will</a></p><p>Inspirado no software de <a href="https://www.youtube.com/@funkyblackcat" target="_blank" rel="noopener noreferrer">FunkyBlackCat</a></p><details class="about-credits"><summary>Atribuições e licenças</summary><div><p>Tipografia: <a href="https://github.com/google/fonts/tree/main/ofl/nunito" target="_blank" rel="noopener noreferrer">Nunito</a>, <a href="https://github.com/google/fonts/tree/main/ofl/manrope" target="_blank" rel="noopener noreferrer">Manrope</a>, <a href="https://github.com/google/fonts/tree/main/ofl/dmsans" target="_blank" rel="noopener noreferrer">DM Sans</a>, <a href="https://github.com/google/fonts/tree/main/ofl/outfit" target="_blank" rel="noopener noreferrer">Outfit</a> e <a href="https://github.com/google/fonts/tree/main/ofl/rubik" target="_blank" rel="noopener noreferrer">Rubik</a> · <a href="https://openfontlicense.org" target="_blank" rel="noopener noreferrer">SIL Open Font License</a>.</p><p>Velocidade e tom: <a href="https://github.com/cutterbl/SoundTouchJS" target="_blank" rel="noopener noreferrer">SoundTouchJS</a> · <a href="https://www.mozilla.org/MPL/2.0/" target="_blank" rel="noopener noreferrer">MPL-2.0</a>.</p><p>Capas: <a href="https://coverartarchive.org" target="_blank" rel="noopener noreferrer">Cover Art Archive</a> · <a href="https://musicbrainz.org" target="_blank" rel="noopener noreferrer">MusicBrainz</a> e <a href="https://archive.org" target="_blank" rel="noopener noreferrer">Internet Archive</a>; <a href="https://www.apple.com/itunes/" target="_blank" rel="noopener noreferrer">catálogo iTunes</a>; miniaturas do <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer">YouTube</a>.</p><p>Downloads: <a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener noreferrer">yt-dlp</a> e <a href="https://github.com/ffmpegkit-maintained/yt-dlp-android" target="_blank" rel="noopener noreferrer">yt-dlp-android</a> · licenças dos projetos originais. Android: <a href="https://bellard.org/quickjs/" target="_blank" rel="noopener noreferrer">QuickJS</a>. Windows: <a href="https://ffmpeg.org" target="_blank" rel="noopener noreferrer">FFmpeg</a>.</p><p>Letras: <a href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a> e <a href="https://lrc.red" target="_blank" rel="noopener noreferrer">lrc.red</a>. Separação na nuvem: <a href="https://mvsep.com" target="_blank" rel="noopener noreferrer">MVSEP</a>.</p><p>Palco VR: <a href="https://github.com/mrdoob/three.js" target="_blank" rel="noopener noreferrer">three.js</a>.</p><p>As licenças completas acompanham o pacote em THIRD_PARTY_NOTICES.md e nos arquivos de cada componente.</p></div></details></section>`;
 settingsPanes.about.querySelectorAll('a').forEach(link=>link.onclick=event=>{
   if(mobileNative && window.VoxStageMedia?.openAuthorLink){event.preventDefault();window.VoxStageMedia.openAuthorLink(link.href);}
   else if(window.__TAURI__?.core?.invoke && !mobileNative){
@@ -2693,6 +2790,10 @@ for (const id of ['markProfanity','muteProfanity']) profanitySection.querySelect
   localStorage.setItem('voxstage-processing-settings', JSON.stringify(processingSettings));
   if (current) { current.lyricIndex = null; updateLyrics(playbackPosition()); }
 };
+const vocalFxSection = document.createElement('section'); vocalFxSection.className = 'processing-section vocal-fx-section';
+vocalFxSection.innerHTML = `<b>Retorno e efeitos de voz</b><p>Ouça sua própria voz pelo fone de ouvido enquanto canta, com efeitos de palco, compressão e eco de estúdio.</p><button type="button" class="btn secondary" id="settingsOpenVocalFx">🎤 Configurar retorno e efeitos</button>`;
+settingsPanes.playback.append(vocalFxSection);
+vocalFxSection.querySelector('#settingsOpenVocalFx').onclick = () => window.VoxStageVocalMonitor?.openDialog();
 wordPreviewToggle.onchange = () => {
   processingSettings.showUpcomingWordPreview = wordPreviewToggle.checked;
   try { localStorage.setItem('voxstage-processing-settings', JSON.stringify(processingSettings)); } catch {}
@@ -2943,7 +3044,74 @@ const compactCoverStyle = document.createElement('style');
 compactCoverStyle.textContent = `.grid.compact-view .track{position:relative;isolation:isolate;overflow:visible;background:var(--panel);box-shadow:0 7px 20px #0003}.grid.compact-view .track:has(.track-menu:not([hidden])){z-index:30}.grid.compact-view .track::before{content:'';position:absolute;z-index:-1;inset:0;border-radius:inherit;pointer-events:none;background-image:linear-gradient(90deg,rgba(18,18,21,.87),rgba(18,18,21,.62)),var(--track-cover,none);background-position:center;background-size:cover;opacity:.92}.grid.compact-view .cover,.grid.compact-view .track-info{position:relative;z-index:1}.grid.compact-view .cover{box-shadow:0 3px 13px #0008;border:1px solid #ffffff30}.grid.compact-view .track-title,.grid.compact-view .track-artist{text-shadow:0 1px 8px #000b}`;
 document.head.append(compactCoverStyle);
 const fullscreenVolumes = document.createElement('div'); fullscreenVolumes.className = 'fullscreen-volumes';
-fullscreenVolumes.innerHTML = [['Inst', 'Instrumental'], ['Lead', 'Vocal'], ['Back', 'Backing']].map(([key, label]) => `<label class="hud-range">${label}<input type="range" min="0" max="1" step=".01" value="${$('vol' + key).value}" data-full-volume="${key}"></label>`).join('');
+fullscreenVolumes.innerHTML = [['Inst', 'Instrumental'], ['Lead', 'Vocal'], ['Back', 'Backing'], ['Mic', 'Mic 🎤']].map(([key, label]) => `<label class="hud-range hud-range-${key.toLowerCase()}">${label}<input type="range" min="0" max="${key==='Mic'?'1.5':'1'}" step=".01" value="${key==='Mic'?(window.VoxStageVocalMonitor?.getVolume()??1):$('vol' + key).value}" data-full-volume="${key}"></label>`).join('');
+const lrcRedSection = document.createElement('section'); lrcRedSection.className = 'processing-section lrcred-section';
+lrcRedSection.dataset.settingsPage = 'cloud';
+lrcRedSection.innerHTML = `<b>Letras palavra por palavra · lrc.red <span class="experimental-tag">Experimental</span></b><p>Busca letras com tempo por palavra e backing vocals no <a href="https://lrc.red" target="_blank" rel="noopener noreferrer">lrc.red</a>. O serviço é gratuito, mas tem limite de uso bem apertado: o VoxStage faz no máximo 1 consulta por minuto e só quando você busca uma letra manualmente. Este recurso pode ser removido em versões futuras.</p><label class="experimental-feature-row"><span><strong>Usar lrc.red nas buscas de letra</strong><small id="lrcRedStatus">Desligado</small></span><input type="checkbox" id="lrcRedEnabled"><i aria-hidden="true"><i></i></i></label><button type="button" class="btn secondary" id="lrcRedEditContact" hidden>Alterar e-mail de contato</button>`;
+const lrcRedDialog = document.createElement('div'); lrcRedDialog.className = 'modal-back'; lrcRedDialog.id = 'lrcRedDialog';
+lrcRedDialog.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="lrcRedDialogTitle"><div class="modal-head"><h2 id="lrcRedDialogTitle">Ativar letras do lrc.red</h2><button class="x" id="lrcRedDialogClose" type="button" aria-label="Fechar">×</button></div>
+<p><b>Recurso experimental.</b> O lrc.red é um serviço gratuito de terceiros que oferece letras com tempo por palavra e backing vocals. Ele pode ser removido do VoxStage em versões futuras.</p>
+<p><b>Por que pedimos seu e-mail?</b> Os termos de uso do lrc.red exigem que todo app se identifique com um contato em cada consulta. Assim, se algo der errado, eles podem avisar você antes de bloquear. O e-mail vai só para o lrc.red, junto com as consultas; o VoxStage não o envia para mais ninguém.</p>
+<p><b>Limites e consequências.</b> O serviço tem limite de uso bem apertado. Para proteger você, o VoxStage faz no máximo <b>1 consulta por minuto</b>, guarda as letras já baixadas e só consulta quando você busca uma letra manualmente. Se o limite for ultrapassado mesmo assim, o lrc.red pode pausar ou <b>bloquear as consultas do seu endereço de internet</b> por um tempo.</p>
+<input class="field" id="lrcRedDialogEmail" type="email" autocomplete="email" placeholder="seu e-mail de contato"><small id="lrcRedDialogError" class="lrcred-dialog-error" aria-live="polite"></small>
+<div class="modal-actions"><button class="btn secondary" id="lrcRedDialogCancel" type="button">Cancelar</button><button class="btn" id="lrcRedDialogAccept" type="button">Entendi, ativar</button></div></div>`;
+document.body.append(lrcRedDialog);
+settingsPanes.cloud.append(lrcRedSection);
+settingsStyle.textContent += '.lyrics-results-column{grid-area:results;display:grid;gap:8px;align-content:start;min-width:0}.lrcred-search{width:100%;justify-content:center;flex-wrap:wrap;gap:3px 8px}.lrcred-search small{opacity:.7;font-weight:500;font-size:11px}.lrcred-dialog-error{display:block;min-height:16px;margin-top:6px;color:#ff8fa8;font-size:11px}#lrcRedDialog .modal p{margin:10px 0}#lrcRedEditContact{margin-top:10px}.experimental-tag{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:7px;border:1px solid #ff709a66;color:#ff709a;font:800 9px/1.4 "DM Sans",sans-serif;letter-spacing:1px;text-transform:uppercase;vertical-align:2px}.lrcred-section a{color:var(--lime)}.lyrics-results-lrcred{display:grid;gap:8px;margin-bottom:8px}.lyrics-results-lrcred:empty{display:none}.lrcred-result .lyrics-badge{white-space:nowrap}.lyric-credit{display:block;color:#8f8f97;font-size:10px;line-height:1.3;text-decoration:none;opacity:.8;white-space:nowrap}.lyric-credit:hover{color:var(--lime);opacity:1}.lyric-credit-display{text-align:center;margin-top:3px;font-size:11px}.lyric-credit[hidden]{display:none!important}';
+function renderLrcRedSettings() {
+  const api = window.VoxStageLrcRed;
+  if (!api) { lrcRedSection.hidden = true; return; }
+  $('lrcRedEnabled').checked = api.wanted && api.validContact(api.contact);
+  $('lrcRedEditContact').hidden = !$('lrcRedEnabled').checked;
+  const cooldown = api.cooldown();
+  $('lrcRedStatus').textContent = !api.enabled ? 'Desligado' : cooldown ? `Ligado · próxima consulta liberada em ${cooldown} s` : `Ligado · contato ${api.contact}`;
+}
+if (window.VoxStageLrcRed) {
+  const openLrcRedDialog = () => {
+    $('lrcRedDialogEmail').value = window.VoxStageLrcRed.contact;
+    $('lrcRedDialogError').textContent = '';
+    lrcRedDialog.classList.add('show');
+    setTimeout(() => $('lrcRedDialogEmail').focus(), 50);
+  };
+  const closeLrcRedDialog = () => { lrcRedDialog.classList.remove('show'); renderLrcRedSettings(); };
+  $('lrcRedEnabled').onchange = event => {
+    if (event.target.checked) { event.target.checked = false; openLrcRedDialog(); return; }
+    window.VoxStageLrcRed.enabled = false;
+    renderLrcRedSettings();
+  };
+  $('lrcRedEditContact').onclick = openLrcRedDialog;
+  $('lrcRedDialogClose').onclick = $('lrcRedDialogCancel').onclick = closeLrcRedDialog;
+  lrcRedDialog.addEventListener('click', event => { if (event.target === lrcRedDialog) closeLrcRedDialog(); });
+  $('lrcRedDialogAccept').onclick = () => {
+    const email = $('lrcRedDialogEmail').value.trim();
+    if (!window.VoxStageLrcRed.validContact(email)) { $('lrcRedDialogError').textContent = 'Digite um e-mail válido para ativar.'; return; }
+    window.VoxStageLrcRed.contact = email;
+    window.VoxStageLrcRed.enabled = true;
+    closeLrcRedDialog();
+    toast('lrc.red ativado. Ele aparece ao buscar uma letra manualmente.');
+  };
+  setInterval(() => { if (lrcRedSection.isConnected && lrcRedSection.offsetParent) renderLrcRedSettings(); }, 1000);
+}
+renderLrcRedSettings();
+// lrc.red terms: credit and link back wherever its lyrics are shown.
+// lrc.red terms: credit + link wherever its lyrics are shown. Kept discreet:
+// a small line under the song title/artist (player bar and presentation header).
+const lyricCredits = [['nowArtist', 'player'], ['dispTrack', 'display']].map(([anchor, place]) => {
+  const credit = document.createElement('a');
+  credit.className = `lyric-credit lyric-credit-${place}`; credit.href = 'https://lrc.red'; credit.target = '_blank'; credit.rel = 'noopener noreferrer';
+  credit.textContent = 'Letra: lrc.red'; credit.hidden = true;
+  $(anchor).after(credit);
+  return credit;
+});
+const syncLyricCredits = () => { const show = current?.lyricProvider === 'lrc.red'; lyricCredits.forEach(credit => { credit.hidden = !show; }); };
+setInterval(syncLyricCredits, 1000);
+for (const link of [...lyricCredits, lrcRedSection.querySelector('a')]) link.onclick = event => {
+  if (mobileNative && window.VoxStageMedia?.openAuthorLink) { event.preventDefault(); window.VoxStageMedia.openAuthorLink(link.href); }
+  else if (window.__TAURI__?.core?.invoke && !mobileNative) {
+    event.preventDefault();
+    void api('/api/about/open-link', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url: link.href})}).catch(error => toast(error.message || 'Não consegui abrir o navegador.'));
+  }
+};
 const lyricsDialog = document.createElement('div'); lyricsDialog.id = 'lyricsDialog'; lyricsDialog.className = 'lyrics-dialog';
 lyricsDialog.innerHTML = `<div class="lyrics-dialog-card"><div class="lyrics-dialog-head"><div><span class="lyrics-kicker">VOXSTAGE · LETRAS</span><h2 id="lyricsDialogTitle">Letras sincronizadas</h2></div><button class="lyrics-close" id="closeLyricsDialog" aria-label="Fechar">×</button></div><p class="lyrics-dialog-copy">Busque uma versão sincronizada e escolha o resultado que corresponde à gravação.</p><div class="lyrics-search-row"><input id="lyricsQuery" placeholder="Título da música ou artista"><button class="btn" id="searchLyricsButton">Buscar</button></div><section class="lyrics-paste"><label for="lyricsPasteInput">Ou cole sua própria letra</label><textarea id="lyricsPasteInput" rows="5" placeholder="Cole a letra aqui, uma linha por frase. Você pode colar timestamps LRC também."></textarea><button class="btn secondary" id="applyPastedLyrics" type="button">Usar esta letra</button></section><div id="lyricsResults" class="lyrics-results"><div class="lyrics-empty">Pesquise pelo nome da música para encontrar letras.</div></div><div id="lyricsDialogStatus" class="lyrics-dialog-status"></div></div>`;
 const profanityPicker = document.createElement('div'); profanityPicker.className = 'profanity-picker-dialog'; profanityPicker.id = 'profanityPicker';
@@ -3255,7 +3423,7 @@ async function markManualSilenceBoundary() {
 }
 async function persistManualVocalSilences() {
   if (!current) return;
-  const marks = [...(current.manualVocalSilences || [])].sort((a,b)=>Number(a.startMs)-Number(b.startMs));
+  const marks = [...(current.manualVocalSilences || [])].filter(m => m && Number.isFinite(Number(m.startMs))).sort((a,b)=>Number(a.startMs)-Number(b.startMs));
   const merged = [];
   for (const mark of marks) {
     const startMs = Math.max(0, Math.round(Number(mark.startMs)));
@@ -3305,9 +3473,12 @@ async function undoLastManualSilence() {
   const marks = [...(current?.manualVocalSilences || [])];
   if (!marks.length) return;
   let latestIndex = 0;
-  for (let index = 1; index < marks.length; index++) {
-    if ((Number(marks[index].createdAt) || Number(marks[index].startMs)) >= (Number(marks[latestIndex].createdAt) || Number(marks[latestIndex].startMs))) latestIndex = index;
-  }
+  marks.forEach((mark, index) => {
+    if (!mark) return;
+    const markCur = Number(mark.createdAt) || Number(mark.startMs) || 0;
+    const markPrev = Number(marks[latestIndex]?.createdAt) || Number(marks[latestIndex]?.startMs) || 0;
+    if (markCur >= markPrev) latestIndex = index;
+  });
   marks.splice(latestIndex, 1);
   current.manualVocalSilences = marks;
   try { await persistManualVocalSilences(); toast(interfaceLanguage === 'en-US' ? 'Last silence removed.' : 'Último silêncio removido.'); }
@@ -3555,6 +3726,7 @@ function openManualLineSync() {
   if (manualSyncState) { enterSyncStage(); return; }
   leaveSyncStage();
   manualSyncReturn={songId:current.id,position:playbackPosition(),playing};
+  window.current = current; window.manualSyncReturn = manualSyncReturn;
   manualSyncDialog.classList.remove('confirm-discard');
   manualSyncVoices=VoxStageLyrics.fromLegacy(current,current.lyricLines?current:unifiedLyricsForSong(current),lyricWordEntries);
   manualSyncFocus='lead';
@@ -3768,7 +3940,7 @@ async function saveCensorSync() {
   const state=manualSyncState;
   if (!current || state?.mode!=='censor') return;
   const replacement=new Set(state.queue.map(mark=>`${mark.lineIndex}:${mark.wordIndex}`));
-  const cues=[...(current.profanityCues||[]).filter(cue=>!replacement.has(`${cue.lineIndex}:${cue.wordIndex}`)),...state.cues].sort((a,b)=>a.startMs-b.startMs);
+  const cues=[...(current.profanityCues||[]).filter(cue=>cue&&!replacement.has(`${cue.lineIndex}:${cue.wordIndex}`)),...state.cues].filter(c=>c&&Number.isFinite(Number(c.startMs))).sort((a,b)=>Number(a.startMs)-Number(b.startMs));
   const song=songs.find(item=>item.id===current.id);
   if (song) {
     song.profanityMarks=current.profanityMarks||[]; song.profanityCues=cues;
@@ -4272,14 +4444,78 @@ displayBack10.onclick = () => nudgePlayback(-Math.max(1, Number(processingSettin
 displayForward10.onclick = () => nudgePlayback(Math.max(1, Number(processingSettings.seekStepSeconds) || 10));
 settingsRow.append(wordSyncToggle, fullscreenVolumes, visualSettings);
 updateWordSyncToggle();
-displayExit.textContent = '⤢ Sair'; displayExit.className = 'hud-btn'; displayExit.removeAttribute('style');
-const leaveDisplay = () => {
+displayExit.textContent = '✕ Fechar'; displayExit.className = 'hud-btn'; displayExit.removeAttribute('style');
+displayExit.title = 'Encerrar a apresentação e parar a música';
+const minimizeDisplayBtn = document.createElement('button');
+minimizeDisplayBtn.id = 'minimizeDisplay';
+minimizeDisplayBtn.className = 'hud-btn';
+minimizeDisplayBtn.textContent = '⤢ Minimizar';
+minimizeDisplayBtn.title = 'Minimizar para segundo plano mantendo a música tocando';
+transportRow.insertBefore(minimizeDisplayBtn, displayExit);
+
+// Full screen without the WebView2 freeze fixed in PR #1 (DOM fullscreen left dialogs
+// such as the sync editor unclickable and the cursor stuck): the desktop app toggles the
+// window's native full screen through Tauri; a plain browser falls back to the DOM API.
+// Opening the stage never forces full screen.
+const desktopTauri = Boolean(window.__TAURI__?.core?.invoke) && !mobileNative;
+let stageFullscreenOwned = false;
+async function isAppFullscreen() {
+  if (desktopTauri) {
+    try { return Boolean(await window.__TAURI__.core.invoke('plugin:window|is_fullscreen', {label: 'main'})); } catch { return false; }
+  }
+  return Boolean(document.fullscreenElement);
+}
+async function setAppFullscreen(value) {
+  try {
+    if (desktopTauri) await window.__TAURI__.core.invoke('plugin:window|set_fullscreen', {label: 'main', value: Boolean(value)});
+    else if (value) {
+      if (!document.documentElement.requestFullscreen) return false;
+      await document.documentElement.requestFullscreen();
+    } else if (document.fullscreenElement) await document.exitFullscreen();
+  } catch (error) {
+    console.warn('Tela cheia indisponível:', error);
+    toast('Não consegui alternar a tela cheia.');
+    return false;
+  }
+  document.documentElement.classList.toggle('app-fullscreen', Boolean(value));
+  window.dispatchEvent(new CustomEvent('voxstage-fullscreen', {detail: {fullscreen: Boolean(value)}}));
+  return true;
+}
+async function toggleAppFullscreen(fromStage = false) {
+  const next = !(await isAppFullscreen());
+  if (await setAppFullscreen(next)) stageFullscreenOwned = next && fromStage;
+}
+window.voxstageToggleFullscreen = toggleAppFullscreen;
+document.addEventListener('fullscreenchange', () => {
+  if (desktopTauri) return;
+  const on = Boolean(document.fullscreenElement);
+  if (!on) stageFullscreenOwned = false;
+  document.documentElement.classList.toggle('app-fullscreen', on);
+  window.dispatchEvent(new CustomEvent('voxstage-fullscreen', {detail: {fullscreen: on}}));
+});
+
+const leaveDisplay = (shouldStop = true) => {
   if (manualSyncState || manualSyncDialog.classList.contains('show')) $('closeManualSync').click();
+  if (shouldStop && typeof stopSong === 'function') {
+    stopSong();
+  }
   display.classList.remove('show');
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  // Leaving the stage ends the full screen it turned on (not one the user chose with F11).
+  if (stageFullscreenOwned) { stageFullscreenOwned = false; void setAppFullscreen(false); }
 };
-displayExit.onclick = leaveDisplay;
-quickExitButton.onclick = () => displayExit.click();
+displayExit.onclick = () => leaveDisplay(true);
+quickExitButton.onclick = () => leaveDisplay(true);
+minimizeDisplayBtn.onclick = () => leaveDisplay(false);
+
+const bottomCloseBtn = $('closeSessionBtn');
+if (bottomCloseBtn) {
+  bottomCloseBtn.onclick = () => {
+    if (current) {
+      stopSong();
+      toast('Sessão encerrada.');
+    }
+  };
+}
 document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && manualSyncDialog.classList.contains('show') && !display.classList.contains('show')) $('closeManualSync').click();
 });
@@ -4309,15 +4545,29 @@ document.head.append(remotePanelStyle);
 remotePanelStyle.textContent += `.hero-actions .remote-open-button{font-size:12px;margin-right:0}`;
 remotePanelStyle.textContent += `.remote-transfer-list{display:grid;gap:8px;margin:8px 0 12px;max-height:22vh;overflow:auto}.remote-transfer-list .remote-request{border-color:#53613a}.remote-transfer-list .remote-request small{grid-column:1/-1}`;
 const remotePanel = document.createElement('div'); remotePanel.className = 'remote-panel'; remotePanel.id = 'remotePanel';
-remotePanel.innerHTML = `<section class="remote-card" role="dialog" aria-modal="true" aria-labelledby="remotePanelTitle"><header class="remote-card-head"><div><span class="lyrics-kicker">VOXSTAGE · CONTROLE LOCAL</span><h2 id="remotePanelTitle">Conectar com o celular</h2></div><button class="lyrics-close" id="remotePanelClose" aria-label="Fechar">×</button></header><div class="remote-layout"><div class="remote-qr-box"><canvas id="remoteQr" width="270" height="270" aria-label="QR code para conectar o celular"></canvas><strong>Leia com a câmera</strong><span class="remote-url" id="remoteUrl">Preparando o endereço…</span><button class="btn secondary" id="remoteQrRefresh">Gerar outro QR</button></div><div><p class="remote-howto">Na mesma rede Wi‑Fi, este QR conecta o controle web. No app VoxStage para Android, toque em “Conectar ao VoxStage” e leia este QR para controlar a reprodução, pedir músicas e copiar faixas.</p><h3 style="font:700 13px Manrope;margin:0 0 9px">Pedidos para aprovar</h3><div class="remote-host-requests" id="remoteHostRequests"><div class="remote-empty">Nenhum pedido ainda.</div></div><p class="remote-panel-note">Faixas da biblioteca entram automaticamente na fila. Músicas enviadas pelo celular são salvas automaticamente. Aprove apenas pedidos novos, que podem precisar de busca ou separação.</p></div></div></section>`;
+remotePanel.innerHTML = `<section class="remote-card" role="dialog" aria-modal="true" aria-labelledby="remotePanelTitle"><header class="remote-card-head"><div><span class="lyrics-kicker">VOXSTAGE · CONTROLE LOCAL</span><h2 id="remotePanelTitle">Conectar com o celular</h2></div><button class="lyrics-close" id="remotePanelClose" aria-label="Fechar">×</button></header><div class="remote-layout"><div class="remote-qr-box"><canvas id="remoteQr" width="270" height="270" aria-label="QR code para conectar o celular"></canvas><strong>Aponte a câmera do celular ou do Quest</strong><span class="remote-url" id="remoteUrl" hidden>Preparando o endereço…</span><button class="btn secondary" id="remoteQrRefresh">Gerar outro QR</button></div><div><p class="remote-howto">Na mesma rede Wi‑Fi, este QR conecta o controle web. No app VoxStage para Android, toque em “Conectar ao VoxStage” e leia este QR para controlar a reprodução, pedir músicas e copiar faixas.</p><h3 style="font:700 13px Manrope;margin:0 0 9px">Pedidos para aprovar</h3><div class="remote-host-requests" id="remoteHostRequests"><div class="remote-empty">Nenhum pedido ainda.</div></div><p class="remote-panel-note">Faixas da biblioteca entram automaticamente na fila. Músicas enviadas pelo celular são salvas automaticamente. Aprove apenas pedidos novos, que podem precisar de busca ou separação.</p></div></div></section>`;
 remotePanel.querySelector('#remoteHostRequests').insertAdjacentHTML('beforebegin','<h3 style="font:700 13px Manrope;margin:12px 0 8px">Músicas enviadas pelo celular</h3><div class="remote-transfer-list" id="remoteTransferList"><div class="remote-empty">Nenhuma transferência aguardando.</div></div>');
+// One way in: the QR (phone camera or Quest passthrough) or, without a camera, address +
+// code typed in the VoxStage app. The raw addresses stay folded for troubleshooting; the
+// phone page itself offers the secure (HTTPS) link when its microphone needs it.
+remotePanel.querySelector('#remoteQrRefresh').insertAdjacentHTML('afterend','<div class="remote-vr" id="remoteVr" hidden><span>Sem câmera? No app VoxStage (Android, TV ou Quest), digite</span><b><span id="remoteVrAddress"></span> · <span id="remoteVrPin"></span></b><details class="remote-links"><summary>Endereços</summary><dl><dt>Controle no navegador</dt><dd id="remoteLinkHttp"></dd><dt>Microfone do celular (seguro)</dt><dd id="remoteLinkHttps"></dd><dt>Palco 3D no Quest</dt><dd id="remoteVrUrl"></dd></dl><small>No primeiro acesso seguro, o navegador avisa sobre o certificado do PC: toque em Avançado → Continuar.</small></details></div>');
+remotePanelStyle.textContent += `.remote-vr{display:grid;gap:6px;margin-top:14px;padding:12px;border:1px solid #3a4a2a;border-radius:12px;background:#1b2016;text-align:center;font-size:11px;color:#b9bdb0}.remote-vr[hidden]{display:none}.remote-vr b{font:800 19px Manrope,sans-serif;letter-spacing:.5px;color:#fff}.remote-vr b #remoteVrPin{color:#d4fb69;letter-spacing:3px}.remote-links{text-align:left;margin-top:2px}.remote-links summary{cursor:pointer;color:#8b8f84;font-size:10px;text-align:center}.remote-links dl{margin:8px 0 4px;display:grid;gap:2px}.remote-links dt{color:#8b8f84;font-size:10px;margin-top:4px}.remote-links dd{margin:0;color:#e6e6e8;font:11px ui-monospace,monospace;word-break:break-all}.remote-links small{display:block;color:#8b8f84;font-size:10px;margin-top:6px}`;
 document.body.append(remotePanel);
 let remoteInfo = null, remotePollBusy = false, remoteStatePublishAt = 0, remotePendingCount = 0;
 async function refreshRemoteInfo() {
   const info = await api('/api/remote/host-info');
   remoteInfo = info;
   if (info.url) { const qrUrl = new URL(info.url); qrUrl.searchParams.set('lang', interfaceLanguage); window.drawVoxstageQr($('remoteQr'), qrUrl.toString()); }
-  $('remoteUrl').textContent = info.url ? info.url.split('#')[0] : 'Não consegui detectar o IP local. Confira a conexão Wi‑Fi.';
+  // Only a problem needs text under the QR.
+  $('remoteUrl').hidden = Boolean(info.url);
+  if (!info.url) $('remoteUrl').textContent = 'Não consegui detectar o IP local. Confira a conexão Wi‑Fi.';
+  $('remoteVr').hidden = !info.pairPin || !info.url;
+  if (info.pairPin) {
+    $('remoteVrAddress').textContent = info.address; $('remoteVrPin').textContent = info.pairPin;
+    $('remoteLinkHttp').textContent = info.url ? info.url.split('#')[0] : '—';
+    $('remoteLinkHttps').textContent = info.httpsUrl ? info.httpsUrl.split('#')[0] : 'indisponível';
+    $('remoteVrUrl').textContent = info.vrUrl || 'indisponível';
+  }
 }
 function showRemotePanel() {
   remotePanel.classList.add('show');
@@ -4390,6 +4640,87 @@ async function pollRemoteHost() {
   } catch {} finally { remotePollBusy = false; }
 }
 if (!mobileNative || androidTv) setInterval(() => { if (!androidTv || remoteInfo) pollRemoteHost(); }, 550);
+
+let hostWebRtcPeer = null;
+let hostWebRtcBusy = false;
+
+async function checkWebRtcMicrophone() {
+  if (hostWebRtcBusy) return;
+  try {
+    const session = await api('/api/remote/webrtc/session');
+    if (!session || !session.active || !session.hasOffer) {
+      if (hostWebRtcPeer && (!session || !session.active)) {
+        try { hostWebRtcPeer.close(); } catch {}
+        hostWebRtcPeer = null;
+        if (window.VoxStageVocalMonitor?.isRunning) {
+          window.VoxStageVocalMonitor.stop();
+          toast('Microfone do celular desconectado.');
+        }
+      }
+      return;
+    }
+
+    if (hostWebRtcPeer && hostWebRtcPeer.connectionState === 'connected') return;
+
+    hostWebRtcBusy = true;
+    const { offer, candidates = [] } = await api('/api/remote/webrtc/offer');
+    if (!offer) { hostWebRtcBusy = false; return; }
+
+    if (hostWebRtcPeer) {
+      try { hostWebRtcPeer.close(); } catch {}
+      hostWebRtcPeer = null;
+    }
+
+    const pc = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    });
+    hostWebRtcPeer = pc;
+
+    const hostCandidates = [];
+    pc.onicecandidate = event => {
+      if (event.candidate) {
+        hostCandidates.push(event.candidate.toJSON());
+        void api('/api/remote/webrtc/candidate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: 'host', candidate: event.candidate.toJSON() })
+        }).catch(() => {});
+      }
+    };
+
+    pc.ontrack = event => {
+      const remoteStream = event.streams[0];
+      if (remoteStream) {
+        if (window.VoxStageVocalMonitor) {
+          window.VoxStageVocalMonitor.connectRemoteStream(remoteStream);
+          toast('🎤 Microfone do Celular Conectado ao Vivo!');
+        }
+      }
+    };
+
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    for (const c of candidates) {
+      try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {}
+    }
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+
+    await api('/api/remote/webrtc/answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        answer: { sdp: answer.sdp, type: answer.type },
+        candidates: hostCandidates
+      })
+    });
+  } catch (err) {
+    console.warn('[WebRTC Mic Host]', err);
+  } finally {
+    hostWebRtcBusy = false;
+  }
+}
+if (!mobileNative || androidTv) setInterval(checkWebRtcMicrophone, 1500);
 const uploadLyrics = document.createElement('div'); uploadLyrics.className = 'upload-lyrics';
 uploadLyrics.innerHTML = `<button class="btn secondary" id="draftLyricsButton">♫ Buscar letra sincronizada</button><span id="draftLyricsStatus">Opcional · você pode buscar pela internet</span>`;
 $('artistInput').insertAdjacentElement('afterend', uploadLyrics);
@@ -4439,6 +4770,12 @@ const miniStageStyle = document.createElement('style');
 miniStageStyle.textContent = `.player .now{min-width:0;height:76px}.mini-stage{position:relative;isolation:isolate;display:flex;align-items:center;gap:11px;width:100%;height:100%;min-width:0;overflow:hidden;padding:8px 11px;border:1px solid #ffffff1c;border-radius:12px;background:linear-gradient(135deg,#282528,#171719);box-shadow:inset 0 1px #ffffff08}.mini-stage-image{position:absolute;z-index:-2;inset:0;width:100%;height:100%;object-fit:cover;opacity:.72;filter:saturate(.82)}.mini-stage-image[hidden]{display:none}.mini-stage-shade{position:absolute;z-index:-1;inset:0;background:linear-gradient(90deg,#111e 0%,#111c 48%,#1119 100%)}.mini-cover{position:relative;flex:0 0 48px;width:48px;height:48px;overflow:hidden;border-radius:9px;background:linear-gradient(135deg,#624036,#de946b);display:grid;place-items:center;color:white;font-size:18px;box-shadow:0 4px 14px #0007}.mini-cover:after{content:attr(data-fallback);position:absolute;font-weight:800;text-shadow:0 2px 8px #0008}.mini-cover.has-image:after{display:none}.mini-cover-image{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.mini-cover-image[hidden]{display:none}.mini-stage .now-title{font-size:11px}.mini-stage .now-sub{font-size:9px}.mini-stage .now-lyric{max-width:100%;font-size:clamp(13px,1.25vw,19px);line-height:1.1;font-weight:800;white-space:nowrap;text-overflow:ellipsis;color:#fff;text-shadow:0 2px 10px #000,0 0 12px #fff7;margin-top:5px}.mini-stage .now-lyric[hidden]{display:none!important}@media(max-width:900px){.player .now{height:68px}.mini-stage{gap:7px;padding:6px 7px}.mini-cover{flex-basis:40px;width:40px;height:40px}.mini-stage .now-title{font-size:10px}.mini-stage .now-lyric{font-size:14px}}@media(max-width:590px){.player .now{height:58px;max-width:48vw}.mini-stage{gap:6px;padding:5px}.mini-cover{flex-basis:34px;width:34px;height:34px;border-radius:7px}.mini-stage .now-sub{display:none}.mini-stage .now-lyric{font-size:12px;margin-top:3px}.mini-stage .now-title{font-size:9px}}`;
 document.head.append(miniStageStyle);
 function updateVolume(key, value) {
+  if (key === 'Mic') {
+    const volume = Math.max(0, Math.min(1.5, Number(value)));
+    const mirror = document.querySelector('[data-full-volume="Mic"]'); if (mirror) mirror.value = String(volume);
+    window.VoxStageVocalMonitor?.setVolume(volume);
+    return;
+  }
   const volume = Math.max(0, Math.min(1, Number(value)));
   $(`vol${key}`).value = String(volume);
   const mirror = document.querySelector(`[data-full-volume="${key}"]`); if (mirror) mirror.value = String(volume);
@@ -4558,9 +4895,9 @@ if (mobileNative || presentationDevice!=='pc') {
       updateMobileStageModeButton();
     }
   });
-  const leaveDisplayWithOrientation = leaveDisplay;
+  const leaveDisplayWithOrientation = (shouldStop = true) => leaveDisplay(shouldStop);
   $('closeDisplay').onclick = () => {
-    leaveDisplayWithOrientation();
+    leaveDisplayWithOrientation(true);
     if (presentationDevice==='tv') { window.dispatchEvent(new Event('voxstage-tv-library')); return; }
     $('display').classList.remove('mobile-stage-tv');
     if (mobileNative) { try { window.VoxStageMedia?.setOrientation('portrait'); } catch {} }
@@ -5207,16 +5544,13 @@ if (!mobileNative) {
   display.addEventListener('pointerout', scheduleStageIdle);
   window.addEventListener('keydown', () => { setStageControlsHidden(false); scheduleStageIdle(); }, {passive:true});
   window.addEventListener('keydown', async event => {
-    if (event.key === 'F11') {
+    if (event.key === 'F11' && !mobileNative) {
       event.preventDefault();
-      if (window.__TAURI__?.core?.invoke) {
-        try {
-          const isFs = await window.__TAURI__.core.invoke('plugin:window|is_fullscreen', { label: 'main' });
-          await window.__TAURI__.core.invoke('plugin:window|set_fullscreen', { label: 'main', value: !isFs });
-        } catch (e) {
-          console.warn('Native fullscreen error:', e);
-        }
-      }
+      await toggleAppFullscreen(false);
+    } else if (event.key === 'Escape' && desktopTauri && !manualSyncDialog.classList.contains('show') && await isAppFullscreen()) {
+      // Native full screen has no built-in Esc exit inside the WebView.
+      stageFullscreenOwned = false;
+      await setAppFullscreen(false);
     }
   });
   new MutationObserver(() => {

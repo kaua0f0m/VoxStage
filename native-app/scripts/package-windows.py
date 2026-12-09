@@ -28,6 +28,29 @@ APP = PACKAGE / "app"
 RUNTIME = APP / "python"
 
 
+def dependency_closure(roots: list[str]) -> set[str]:
+    """Installed distributions needed by roots (runtime requirements, markers evaluated)."""
+    from packaging.requirements import Requirement
+    seen: dict[str, str] = {}
+    stack = list(roots)
+    while stack:
+        name = stack.pop()
+        key = re.sub(r"[-_.]+", "-", name).lower()
+        if key in seen:
+            continue
+        try:
+            distribution = importlib.metadata.distribution(name)
+        except importlib.metadata.PackageNotFoundError:
+            raise SystemExit(f"Instale as dependências antes de empacotar: py -3.13 -m pip install -r requirements-build.txt (falta {name})")
+        seen[key] = distribution.metadata["Name"]
+        for line in distribution.requires or []:
+            requirement = Requirement(line)
+            if requirement.marker and not requirement.marker.evaluate({"extra": ""}):
+                continue
+            stack.append(requirement.name)
+    return set(seen.values())
+
+
 def copy_tree(source: Path, target: Path, excluded=()) -> None:
     for directory, directories, files in os.walk(source):
         directories[:] = [name for name in directories if name not in excluded]
@@ -135,11 +158,21 @@ def main() -> None:
     RUNTIME.mkdir(parents=True, exist_ok=True)
     for name in ["python.exe", "python313.dll", "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt"]:
         shutil.copy2(python_home / name, RUNTIME / name)
+    # The AI engine (ctranslate2) also links the C++ runtime; ship it next to python.exe
+    # so machines without the Visual C++ redistributable can run the lyrics sync.
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    for name in ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll", "vcomp140.dll"]:
+        source = python_home / name if (python_home / name).is_file() else system32 / name
+        if source.is_file():
+            shutil.copy2(source, RUNTIME / name)
     copy_tree(python_home / "DLLs", RUNTIME / "DLLs", {"__pycache__"})
     copy_tree(python_home / "Lib", RUNTIME / "Lib", {"site-packages", "__pycache__", "test", "tests", "idlelib", "tkinter"})
     # Only distribution-owned files: no personal/global site-packages copied.
     packages = ["yt-dlp", "yt-dlp-ejs", "certifi", "brotli", "mutagen", "pycryptodomex",
                 "requests", "urllib3", "charset-normalizer", "idna", "websockets", "pip", "setuptools"]
+    # Local AI lyrics sync (whisper_aligner.py): faster-whisper and everything it needs,
+    # resolved from the installed metadata so a new dependency is never left behind.
+    packages = sorted(set(packages) | dependency_closure(["faster-whisper", "av", "numpy"]))
     versions = {}
     for name in packages:
         distribution = importlib.metadata.distribution(name)

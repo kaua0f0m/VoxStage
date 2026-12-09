@@ -179,7 +179,7 @@ object VoxStageMediaControls {
 
   private class Bridge {
     @JavascriptInterface fun openAuthorLink(url: String) {
-      if(url !in listOf("https://github.com/kaua0f0m", "https://www.youtube.com/@funkyblackcat"))return
+      if(url !in setOf("https://github.com/kaua0f0m", "https://www.youtube.com/@funkyblackcat", "https://github.com/willzmkv", "https://github.com/google/fonts/tree/main/ofl/nunito", "https://github.com/google/fonts/tree/main/ofl/manrope", "https://github.com/google/fonts/tree/main/ofl/dmsans", "https://github.com/google/fonts/tree/main/ofl/outfit", "https://github.com/google/fonts/tree/main/ofl/rubik", "https://openfontlicense.org", "https://github.com/cutterbl/SoundTouchJS", "https://www.mozilla.org/MPL/2.0/", "https://coverartarchive.org", "https://musicbrainz.org", "https://archive.org", "https://www.apple.com/itunes/", "https://www.youtube.com", "https://github.com/yt-dlp/yt-dlp", "https://github.com/ffmpegkit-maintained/yt-dlp-android", "https://bellard.org/quickjs/", "https://ffmpeg.org", "https://github.com/mrdoob/three.js", "https://lrclib.net", "https://lrc.red", "https://mvsep.com"))return
       val host=activity ?: return
       host.runOnUiThread { try { host.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url))) } catch(_:android.content.ActivityNotFoundException) {} }
     }

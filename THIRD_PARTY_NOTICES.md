@@ -42,3 +42,16 @@ The Android app uses [`yt-dlp-android`](https://github.com/ffmpegkit-maintained/
 ## QuickJS (Android)
 
 Android includes the MIT-licensed QuickJS 2026-06-04 CLI by Fabrice Bellard and Charlie Gordon to run YouTube challenge scripts. Official source: https://bellard.org/quickjs/. Source download is checksum-pinned in `native-app/scripts/build-quickjs-android.py`; the interactive REPL is omitted. The license is included in Android assets as `QuickJS-LICENSE.txt`. The yt-dlp-ejs solver is bundled with yt-dlp under its upstream terms.
+
+## three.js
+
+The Meta Quest stage (`vr/`) bundles three.js r170 under the MIT License.
+File and license: `vr/vendor/three.module.min.js`, `vr/vendor/three-LICENSE`.
+Source: https://github.com/mrdoob/three.js
+
+## lrc.red
+
+Optional word-by-word lyrics (experimental, off by default) come from
+https://lrc.red under its API terms: requests identify the app with a contact
+address entered by the user, and lrc.red is credited and linked wherever its
+lyrics are shown.
