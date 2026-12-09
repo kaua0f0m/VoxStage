@@ -1,7 +1,7 @@
 {
   "name": "voxstage-native",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Native shells for VoxStage karaoke player",
   "scripts": {
     "dev": "node ./scripts/dev.mjs",

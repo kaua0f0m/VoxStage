@@ -48,6 +48,9 @@
         const draftL = typeof draftLyrics !== 'undefined' ? draftLyrics : null;
         if (leadFile || sourceFile || instFile || title) {
           return {
+            // Remember which editor draft asked for the sync, so a result that
+            // arrives after the user opened another song never lands in it.
+            _draftId: draft?.id || (typeof activeUploadDraftId !== 'undefined' ? activeUploadDraftId : null),
             id: draft?.editingId || draft?.id || 'draft',
             title,
             artist,
@@ -770,7 +773,11 @@
           return { needsLyricsInput: true, song: targetSong };
         }
 
-        if (typeof window.api === 'function') {
+        // Android and Google TV have no Whisper runtime: they go straight to the
+        // acoustic aligner below, which runs on the device itself.
+        const onDeviceOnly = typeof mobileNative !== 'undefined' && mobileNative;
+        if (onDeviceOnly) onProgress('Sincronizando com o alinhador acústico deste aparelho…', 30);
+        if (typeof window.api === 'function' && !onDeviceOnly) {
           try {
             onProgress('Iniciando alinhamento com Whisper AI…', 30);
             // The model is no longer bundled: the first sync downloads it once, with consent.
@@ -933,9 +940,13 @@
             Object.assign(selection, window.VoxStageLyrics.storage(incomingVoices));
           }
 
-          // Save to library.json
-          if (typeof window.api === 'function' && targetSong.id) {
+          // Save to library.json (only songs that already exist there; a new,
+          // unsaved draft keeps the result in its own draft until it is saved)
+          const draftId = targetSong._draftId || null;
+          const inLibrary = getAllSongs().some(s => s.id === targetSong.id);
+          if (typeof window.api === 'function' && targetSong.id && inLibrary) {
             const cleanTarget = { ...targetSong };
+            delete cleanTarget._draftId;
             delete cleanTarget.buffers;
             delete cleanTarget.lyricVoices;
             delete cleanTarget.wordTimings;
@@ -955,8 +966,13 @@
             else if (typeof window.render === 'function') window.render();
           }
 
-          if (typeof draftLyrics !== 'undefined') {
-            draftLyrics = selection;
+          if (draftId && typeof updateUploadDraft === 'function') {
+            const status = `Letra sincronizada: ${targetSong.title || 'música'}`;
+            updateUploadDraft(draftId, draft => { draft.lyrics = selection; draft.lyricStatus = status; });
+            if (typeof activeUploadDraftId !== 'undefined' && activeUploadDraftId === draftId) {
+              const statusEl = document.getElementById('draftLyricsStatus');
+              if (statusEl) statusEl.textContent = status;
+            }
           }
 
           // Update current if this song is active
@@ -1144,7 +1160,7 @@
       } finally {
         if (btn) {
           btn.disabled = false;
-          btn.innerHTML = `${ICONS.sync} <span>Auto-Sincronizar</span>`;
+          btn.innerHTML = `${ICONS.sync} <span>Sincronizar automaticamente</span>`;
         }
       }
     },
@@ -1422,7 +1438,7 @@
         autoBtn.id = 'manualAutoSyncButton';
         autoBtn.className = 'btn secondary auto-sync-btn';
         autoBtn.type = 'button';
-        autoBtn.innerHTML = `${ICONS.sync} <span>Auto-Sincronizar</span>`;
+        autoBtn.innerHTML = `${ICONS.sync} <span>Sincronizar automaticamente</span>`;
         autoBtn.title = 'Alinha automaticamente a letra com a faixa vocal em segundo plano';
         autoBtn.onclick = () => AutoSyncManager.triggerInManualSyncDialog();
 

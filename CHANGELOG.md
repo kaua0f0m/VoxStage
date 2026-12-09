@@ -1,5 +1,14 @@
 # Changelog
 
+## Novidades da 2.2.1
+
+- **Sync em dois níveis:** o **Básico** mostra só a letra e um botão de **Sincronizar automaticamente**, que roda no próprio aparelho (IA local no PC, alinhador acústico no Android e na TV). O **Avançado** reúne a marcação manual por voz, por linha ou palavra por palavra, correção de linhas, silêncios e censura.
+- **Guia de uso novo:** índice de assuntos ao lado e um tópico por vez (no celular, lista e depois o tópico), com textos mais curtos e atualizados, incluindo retorno de voz, palco em VR e sync.
+- **Vídeos de fundo:** pausam junto com a música e agora respeitam o desfoque do fundo.
+- **Sombra da letra em vez de brilho:** a sombra se adapta ao fundo para a letra ficar legível em imagens e vídeos claros.
+- **Palco mais simples:** saiu o X que parava tudo, no palco e na barra de baixo; **Minimizar** é o botão do canto superior direito.
+- Correção: uma sincronização automática que terminava depois de você abrir outra música no editor gravava a letra na música errada.
+
 ## Novidades da 2.2
 
 Criado por kaua0f0m e Will. Esta versão junta a 2.1 do Will com o palco em VR.

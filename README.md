@@ -128,7 +128,7 @@ ready audio files can also be imported without separation.
 npm run build:windows
 ```
 
-Output: `releases/V2.2.0/VoxStage-2.2.0-Windows-x64.zip`. Extract the full folder and
+Output: `releases/V2.2.1/VoxStage-2.2.1-Windows-x64.zip`. Extract the full folder and
 open `VoxStage.exe` or `Abrir VoxStage.vbs`. The server runs without a terminal.
 Node and Python are included in this portable package. The packager needs the
 Node distribution's LICENSE beside node.exe; `VOXSTAGE_NODE_LICENSE` can override
@@ -145,7 +145,7 @@ npm run build:android
 ```
 
 Builds target ARM64 only, for both Android phones and Google TV.
-Public release: `releases/V2.2.0/VoxStage-2.2.0-Android-GoogleTV-ARM64.apk`.
+Public release: `releases/V2.2.1/VoxStage-2.2.1-Android-GoogleTV-ARM64.apk`.
 Output: `native-app/src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release.apk`.
 
 The current release signing configuration uses the developer's local debug key.

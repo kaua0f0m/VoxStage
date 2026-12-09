@@ -45,7 +45,8 @@
     paintFullscreen(false);fullscreen.onclick=()=>window.voxstageToggleFullscreen(true);
     window.addEventListener('voxstage-fullscreen',event=>paintFullscreen(Boolean(event.detail?.fullscreen)));
   }
-  headerActions.append(hide,...(fullscreen?[fullscreen]:[]),...(minimize?[minimize]:[]),quickExit);paint(quickExit,pc?'close':'back','',txt('Fechar: sair e parar a música','Close: leave and stop the song'));
+  // The stop-everything X is gone: Minimize (leave the stage, keep playing) is the right-most action.
+  quickExit?.remove();headerActions.append(hide,...(fullscreen?[fullscreen]:[]),...(minimize?[minimize]:[]));
   const legacy=group('palco-legacy');legacy.hidden=true;legacy.append($('closeDisplay'));stage.append(legacy);
   const panel=stage.querySelector('.display-bottom');panel.classList.add('palco-panel','stage-control-panel');
   const progress=group('palco-progress stage-progress');progress.append($('dispTime').parentElement,waveformRow,$('dispDuration'));
@@ -84,7 +85,7 @@
   let more=null;
   if(!pc){
     more=document.createElement('button');more.id='stageMoreOpen';more.type='button';more.className='hud-btn';more.setAttribute('aria-controls',moreMenu.id);more.setAttribute('aria-expanded','false');paint(more,'more','',txt('Mais opções','More options'));
-    headerActions.replaceChildren(...(tv?[lyrics]:[]),more,...(minimize?[minimize]:[]),quickExit);
+    headerActions.replaceChildren(...(tv?[lyrics]:[]),more,...(minimize?[minimize]:[]));
     if(!tv)moreMenu.append(lyrics);moreMenu.append(sync,vocalFxBtn,hide);if($('mobileStageMode'))moreMenu.append($('mobileStageMode'));
     more.onclick=()=>{
       if(moreOpen()){closeMore();return;}
